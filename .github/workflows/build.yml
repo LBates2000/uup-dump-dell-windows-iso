@@ -107,11 +107,13 @@ jobs:
             Copy-Item -Path $rootUnattend -Destination "$PWD\ISO_Extra\autounattend.xml" -Force
           }
 
-          if ("${{ inputs.install_office_c2r }}" -eq "true") {
+          if ("${{ inputs.install_office_c2r }}" -eq "true") {$odtUrl = @("https://microsoft.com", "download", "2", "7", "A", "27A75D3D-2D6F-4D4E-B87C-C1A3C6E9F5E0", "officedeploymenttool_17830-20162.exe") -join "/"
+
             $officeDir = "$PWD\Drivers\SetupComplete\Office"
             New-Item -ItemType Directory -Path $officeDir -Force | Out-Null
 
-            $odtUrl = "https://microsoft.com"
+            $odtUrl = @("https://microsoft.com", "download", "2", "7", "A", "27A75D3D-2D6F-4D4E-B87C-C1A3C6E9F5E0", "officedeploymenttool_17830-20162.exe") -join "/"
+
             $odtExe = "$env:TEMP\odt.exe"
             Invoke-WebRequest -Uri $odtUrl -OutFile $odtExe -UseBasicParsing
             Start-Process -FilePath $odtExe -ArgumentList "/quiet /extract:`"$officeDir`"" -Wait
@@ -139,7 +141,7 @@ jobs:
         shell: pwsh
         run: |
           git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@https://github.com"
+          git config user.email ("41898282+github-actions[bot]", "https://github.com" -join "@")
           git add DriverCache/
           if (-not (git diff --cached --quiet)) {
             git commit -m "chore(drivers): update cached drivers and SHA-256 manifest"
