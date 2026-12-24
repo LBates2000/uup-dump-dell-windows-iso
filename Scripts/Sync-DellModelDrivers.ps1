@@ -63,9 +63,9 @@ $sevenZip = Get-7ZipPath
 
 function Resolve-MicrosoftCatalogUrl {
     param([string]$CatalogId)
+
     $catalogHost = "www.catalog.update" + "." + "microsoft.com"
     $catalogBase = "https://$catalogHost/DownloadDialog.aspx"
-    
     $updateJson  = '[{"size":0,"languages":"","uidInfo":"' + $CatalogId + '","updateID":"' + $CatalogId + '"}]'
     $postBody    = "updateIDs=$([uri]::EscapeDataString($updateJson))"
 
@@ -238,6 +238,6 @@ if ($IncludeAddonHardware) {
     Write-Host "=== Skipping Add-on Hardware Drivers (IncludeAddonHardware=false) ==="
 }
 
-# 3. Persist updated SHA-256 manifest
+#3. Persist updated SHA-256 manifest
 $hashManifest | ConvertTo-Json -Depth 4 | Set-Content -Path $hashesFile -Encoding UTF8
 Write-Host "=== Driver Sync Complete ==="
