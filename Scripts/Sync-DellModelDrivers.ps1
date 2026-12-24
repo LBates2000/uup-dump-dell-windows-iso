@@ -200,8 +200,11 @@ if ($IncludeModelDrivers -and ($Model -ne "none-generic")) {
     if (Test-Path $manifestPath) {
         Write-Host "=== Syncing Base Drivers for Model: $Model ==="
         $manifest = Get-Content -Path $manifestPath -Raw | ConvertFrom-Json
-        foreach ($driver in $manifest.Drivers) {
-            Sync-ManifestDriver -Entry $driver
+        $driverList = if ($manifest -is [System.Array]) { $manifest } elseif ($manifest.PSObject.Properties["Drivers"]) { $manifest.Drivers } else { @($manifest) }
+        foreach ($driver in $driverList) {
+            if ($null -ne $driver) {
+                Sync-ManifestDriver -Entry $driver
+            }
         }
     } else {
         Write-Host "::warning title=Missing Model Manifest::No drivers.json found at Models\$Model\drivers.json. Skipping model drivers."
