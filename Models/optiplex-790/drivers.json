@@ -1,0 +1,30 @@
+[
+  {
+    "Name": "Intel_HD_Graphics_2000_3000_9.17.10.4459",
+    "FileName": "intel_hd_9.17.10.4459_x64.cab",
+    "CatalogId": "35da9f56-3f31-4b6e-9cd7-7b89c3cfacdc",
+    "DirectUrl": "",
+    "Notes": "Microsoft Update Catalog WDDM 1.2 x64 driver for Sandy Bridge PCI\\VEN_8086&DEV_0102/0112/0122"
+  },
+  {
+    "Name": "Dell_OptiPlex_790_Win7_x64_Enterprise_CAB",
+    "FileName": "790-win7-A06-H11C5.CAB",
+    "CatalogId": "",
+    "DirectUrl": "https://downloads.dell.com/FOLDER01528379M/1/790-win7-A06-H11C5.CAB",
+    "Notes": "Dell Enterprise CAB containing legacy Intel MEI (heci.inf), Q65 Chipset, Intel 82579LM, and Realtek ALC269"
+  },
+  {
+    "Name": "Intel_MEI_Legacy_Dell_DUP",
+    "FileName": "Chipset_Driver_7733V_WN32_9.5.24.1790_A01.EXE",
+    "CatalogId": "",
+    "DirectUrl": "https://downloads.dell.com/FOLDER01937658M/1/Chipset_Driver_7733V_WN32_9.5.24.1790_A01.EXE",
+    "Notes": "Legacy Intel Management Engine Interface driver for PCI\\VEN_8086&DEV_1C3A"
+  },
+  {
+    "Name": "Intel_82579LM_Gigabit_12.13.17.4",
+    "FileName": "Network_Driver_F91P0_WN32_12.13.17.4_A00.EXE",
+    "CatalogId": "",
+    "DirectUrl": "https://downloads.dell.com/FOLDER03266779M/1/Network_Driver_F91P0_WN32_12.13.17.4_A00.EXE",
+    "Notes": "Dell Intel 82579LM Gigabit Ethernet driver (PCI\\VEN_8086&DEV_1502)"
+  }
+]

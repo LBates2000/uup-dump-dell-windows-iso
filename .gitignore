@@ -1,1 +1,7 @@
 output*/
+Drivers/
+ISO_Extra/
+UUP_Work/
+*.iso
+*.iso.sha256.txt
+*.iso.json

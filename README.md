@@ -1,136 +1,66 @@
-# About
+# Custom Windows 11 ISO Builder (Multi-Model Dell & Offline Driver Cache)
 
-This creates an iso file with the latest Windows available from the [Unified Update Platform (UUP)](https://docs.microsoft.com/en-us/windows/deployment/update/windows-update-overview).
+An automated GitHub Actions pipeline built around **UUP dump** that creates up-to-date Windows 11 ISOs with slipstreamed Cumulative Updates, optional UWP apps/codecs, optional Office Click-to-Run staging, and hash-verified Dell model and add-on hardware drivers.
 
-This shrink wraps the [UUP dump](https://git.uupdump.net/uup-dump) project into a single command.
+---
 
-# The whole was written for the use with Github Actions.
-Just fork this repository and use Github Actions to build your own version.
-
-Once the GitHub actions are complete, you'll receive a finished ISO image in two flavors.
-
-1. Release with the .iso file split into several parts (as GitHub doesn't allow files larger than 2GB to be included in a release).
-Additionally, for each release, packages are created for various systems and architectures, containing a ready-made script that downloads all parts of the split ISO and returns the finished ISO file.
-2. Artifacts - a single zip file, but logging in to the website is required to download.
-
-# You can also executed directly on a Windows x64 or arm64 host (min. 21H2).
-
-## This supports the following: 
-Windows Builds:
-* `windows-10`: Windows 10 19045 (aka 22H2)
-* `windows-11old`: Windows 11 22631 (aka 23H2)
-* `windows-11`: Windows 11 26100 (aka 24H2)
-* `windows-11beta`: Windows 11 26120 (aka 24H2 BETA)
-* `windows-11new`: Windows 11 26200 (aka 25H2)
-* `windows-11dev`: Windows 11 26220 (aka 25H2 BETA)
-* `windows-1126h1`: Windows 11 28000 (aka 26H1) <details><summary>Details</summary>for new 2026 devices with select new silicon (e.g., Snapdragon X2) to enable new hardware innovations - not for existing PCs or general enterprise deployments.</details>
-
-* `windows-1126h2`: Windows 11 26300 (aka 26H2)
-* `windows-1126h2beta`: Windows 11 26340 (aka 26H2 Experimental)
-* `windows-dev`: Windows 11 26300 (aka DEV)
-* `windows-canary`: Windows 11 Insider Preview (aka CANARY)
-
-
-Architecture:
-* `x64`
-* `arm64`
-
-
-Edition:
-* `home`
-* `pro`
-* `multi`: Home + Pro
-
-
-Language:
-* `ar-sa`: Arabic (Saudi Arabia)
-* `bg-bg`: Bulgarian (Bulgaria)
-* `cs-cz`: Czech (Czech Republic)
-* `da-dk`: Danish (Denmark)
-* `de-de`: German (Germany)
-* `el-gr`: Greek (Greece)
-* `en-gb`: English (United Kingdom)
-* `en-us`: English (United States)
-* `es-es`: Spanish (Spain)
-* `es-mx`: Spanish (Mexico)
-* `et-ee`: Estonian (Estonia)
-* `fi-fi`: Finnish (Finland)
-* `fr-ca`: French (Canada)
-* `fr-fr`: French (France)
-* `he-il`: Hebrew (Israel)
-* `hr-hr`: Croatian (Croatia)
-* `hu-hu`: Hungarian (Hungary)
-* `it-it`: Italian (Italy)
-* `ja-jp`: Japanese (Japan)
-* `ko-kr`: Korean (Korea)
-* `lt-lt`: Lithuanian (Lithuania)
-* `lv-lv`: Latvian (Latvia)
-* `nb-no`: Norwegian Bokmål (Norway)
-* `nl-nl`: Dutch (Netherlands)
-* `pl-pl`: Polish (Poland)
-* `pt-br`: Portuguese (Brazil)
-* `pt-pt`: Portuguese (Portugal)
-* `ro-ro`: Romanian (Romania)
-* `ru-ru`: Russian (Russia)
-* `sk-sk`: Slovak (Slovakia)
-* `sl-si`: Slovenian (Slovenia)
-* `sr-latn-rs`: Serbian (Latin, Serbia)
-* `sv-se`: Swedish (Sweden)
-* `th-th`: Thai (Thailand)
-* `tr-tr`: Turkish (Turkey)
-* `uk-ua`: Ukrainian (Ukraine)
-* `zh-cn`: Chinese (Simplified, China)
-* `zh-tw`: Chinese (Traditional, Taiwan)
-
-
-Additional options:
-* `esd`: Use ESD compression
-* `drivers`: Add drivers from Drivers folder
-* `netfx3`: Add .NET Framework 3.5
-* `revision`: System Revision Number
-
-
-## Usage
-
-Get the latest Windows 11 26H2 iso:
-
-```bash
-powershell uup-dump-get-windows-iso.ps1 windows-1126h2 c:/output -architecture x64 -edition pro -lang en-us -esd -drivers -netfx3
-```
-
-When everything works correctly, you'll have the iso in the `output` directory at, e.g., `c:/output/26300.9711.261009-2244.26H2_GE_RELEASE_SVC_PROD1_CLIENTPRO_OEMRET_X64FRE_EN-US.l.ISO`.
-
-You can also download the system revision of your choice. For example, if you want to build 25H2 26200.7705 iso:
-
-```bash
-powershell uup-dump-get-windows-iso.ps1 windows-11new c:/output -architecture x64 -edition pro -lang en-us -esd -drivers -netfx3 -revision 7705
-```
-
-
-## Tags structure
+## Repository Directory Layout
 
 ```text
-  .------------------------------- OS Build
-  |    .-------------------------- System Revision
-  |    |    .--------------------- Release Channel/Version
-  |    |    |    .---------------- System Edition
-  |    |    |    |   .------------ CPU architecture
-  |    |    |    |   |  .--------- Language
-  |    |    |    |   |  |  .------ Image is compressed by ESD (optional)
-  |    |    |    |   |  |  | .---- Include additional drivers (optional)
-  |    |    |    |   |  |  | | .-- Include .NET Framework 3.5 (optional)
-__|__ _|__ _|__ _|_ _|_ |_ | | |
-26300.9711.26H2.PRO.X64.PL.E.D.N
+your-repo/
+├── .github/
+│   └── workflows/
+│       └── build.yml                          # GitHub Actions workflow with model, edition, apps & Office controls
+├── DriverCache/
+│   ├── driver_hashes.json                     # Auto-generated SHA-256 manifest for cached online downloads
+│   ├── optiplex-790/                          # Cached base model downloads (populated automatically on first run)
+│   └── Addon/                                 # Repo-maintained add-on hardware driver archives (.zip, .cab, .7z.001+)
+│       ├── AMD-Radeon-Pro-W6600-x64.7z.001    # Split <85 MB volumes for AMD Radeon Pro W6600
+│       ├── AMD-Radeon-Pro-W6600-x64.7z.002
+│       └── Apple_BCM94360CD_BootCamp_x64.zip  # Apple BCM94360CD Wi-Fi + Bluetooth Boot Camp drivers
+├── Models/
+│   ├── optiplex-790/
+│   │   ├── drivers.json                       # Per-model online/cached driver manifest
+│   │   └── autounattend.xml                   # (Optional) Model-specific answer file; overrides root autounattend.xml
+│   ├── latitude-e7440/
+│   │   └── drivers.json                       # Skeleton template ready to populate
+│   ├── precision-3620/
+│   │   └── drivers.json                       # Skeleton template ready to populate
+│   ├── precision-3630/
+│   │   └── drivers.json                       # Skeleton template ready to populate
+│   └── xps-15-9575/
+│       └── drivers.json                       # Skeleton template ready to populate
+├── Scripts/
+│   ├── Sync-DellModelDrivers.ps1              # Hash-verifies, caches, and extracts model + add-on drivers
+│   ├── Get-AddonHardwareIds.ps1               # Local helper to enumerate PCIe/USB Hardware IDs on a test PC
+│   ├── Package-AmdW6600Driver.ps1             # Trims and splits AMD Adrenalin drivers into <85 MB .7z volumes
+│   └── Package-BootCampWiFiBT.ps1             # Extracts Broadcom Wi-Fi + Apple BT from Brigadier Boot Camp ESDs
+├── autounattend.xml                           # Default unattended answer file (1GB EFI + 3 equal OS partitions + driver locks)
+└── uup-dump-get-windows-iso.ps1               # UUP dump API wrapper, ConvertConfig.ini patcher & ISO rebuilder
 ```
 
-## Related Tools
+---
 
-* [Rufus](https://github.com/pbatard/rufus)
-* [Fido](https://github.com/pbatard/Fido)
-* [windows-evaluation-isos-scraper](https://github.com/rgl/windows-evaluation-isos-scraper)
+## Directory Responsibilities
 
-## Reference
+* **`DriverCache\<dell_model>\`** (e.g., `DriverCache\optiplex-790\`): Stores downloaded and hash-verified base model drivers defined in `Models\<dell_model>\drivers.json`.
+* **`DriverCache\Addon\`**: Stores repo-maintained add-on hardware driver archives (`.zip`, `.cab`, `.exe`, or split `.7z.001+` volumes). When `include_addon_hardware` is checked, every archive in `DriverCache\Addon\` is automatically discovered, extracted, and slipstreamed into Windows `DriverStore`.
+* **`Models\<dell_model>\drivers.json`**: Defines the driver downloads (`DirectUrl` or Microsoft Update `CatalogId`) for a specific Dell model.
+* **`Models\<dell_model>\autounattend.xml` (Optional)**: Overrides the root `autounattend.xml` when present for a given model.
 
-* [UUP dump home](https://uupdump.net)
-* [UUP dump source code](https://git.uupdump.net/uup-dump)
-* [Unified Update Platform (UUP)](https://docs.microsoft.com/en-us/windows/deployment/update/windows-update-overview)
+---
+
+## GitHub Actions Workflow Options (`build.yml`)
+
+Trigger the workflow under **Actions -> Build Custom Windows 11 ISO (Multi-Model Dell Skeleton) -> Run workflow**:
+
+| Input | Default | Description |
+| :--- | :--- | :--- |
+| **`dell_model`** | `optiplex-790` | Selects the target Dell hardware profile (`optiplex-790`, `none-generic`, `latitude-e7440`, `precision-3620`, `precision-3630`, `xps-15-9575`). |
+| **`windows_edition`** | `Professional` | Selects the Windows 11 edition (`Professional`, `ProfessionalWorkstation`, `Core`, `Enterprise`). Always pulls the latest public UUP build and integrates Cumulative Updates (`AddUpdates=1`). |
+| **`include_model_drivers`** | `true` | Downloads/verifies and slipstreams base drivers for the selected `dell_model`. |
+| **`include_addon_hardware`** | `false` | Slipstreams all archives in `DriverCache\Addon\` directly into Windows `DriverStore` so add-on cards work offline at install time or when plugged in later. |
+| **`include_inbox_apps`** | `true` | Passes `apps=1` to UUP dump to include built-in UWP Store apps and media codecs (AV1, HEVC, VP9, WebP). Uncheck for a stripped-down core OS image. |
+| **`install_office_c2r`** | `false` | Downloads Microsoft's Office Deployment Tool (ODT), generates `configuration.xml`, and configures `SetupComplete.cmd` to silently install Office on first boot. |
+| **`office_channel_and_suite`** | `O365ProPlusRetail-Current` | Selects the Office product ID and update channel when `install_office_c2r` is checked. |
+| **`commit_updated_drivers`** | `true` | Commits refreshed online driver archives and `DriverCache\driver_hashes.json` back to the repository. |

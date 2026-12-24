@@ -28,11 +28,24 @@ on:
         type: boolean
         required: true
         default: true
+      include_addon_hardware:
+        description: 'Include Add-on Hardware Drivers (W6600, Wi-Fi/BT, USB-C) [Enable after baseline test]'
+        type: boolean
+        required: true
+        default: false
+      commit_updated_drivers:
+        description: 'Commit refreshed DriverCache back to repository if online hashes changed'
+        type: boolean
+        required: true
+        default: true
       inject_autounattend:
         description: 'Inject autounattend.xml into ISO root'
         type: boolean
         required: true
         default: true
+
+permissions:
+  contents: write
 
 jobs:
   build-iso:
@@ -48,22 +61,39 @@ jobs:
         run: |
           Write-Host "Free disk space before cleanup:"
           Get-PSDrive C | Select-Object Used, Free
-          # Clean large pre-installed runner caches if needed for UUP extraction
           Remove-Item -Path "C:\Android" -Recurse -Force -ErrorAction SilentlyContinue
           Remove-Item -Path "C:\ProgramData\Package Cache\*" -Recurse -Force -ErrorAction SilentlyContinue
           Write-Host "Free disk space after cleanup:"
           Get-PSDrive C | Select-Object Used, Free
 
-      - name: Prepare Dell OptiPlex 790 (04AD) Drivers & SetupComplete.cmd
+      - name: Sync & Prepare Cached Dell OptiPlex 790 (04AD) Drivers
         if: ${{ inputs.inject_drivers }}
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Path "$PWD\Drivers\DISM_Ready" -Force | Out-Null
-          New-Item -ItemType Directory -Path "$PWD\Drivers\SetupComplete" -Force | Out-Null
-          if (Test-Path "$PWD\scripts\Build-OptiPlex790Drivers.ps1") {
-            & "$PWD\scripts\Build-OptiPlex790Drivers.ps1" -OutputDir "$PWD\Drivers"
+          $syncArgs = @(
+            "-RepoDriverCacheDir", "$PWD\DriverCache",
+            "-OutputDir", "$PWD\Drivers"
+          )
+          if ($env:INCLUDE_ADDONS -eq 'true') {
+            $syncArgs += "-IncludeAddonHardware"
+          }
+          & "$PWD\Scripts\Sync-OptiPlex790Drivers.ps1" @syncArgs
+        env:
+          INCLUDE_ADDONS: ${{ inputs.include_addon_hardware }}
+
+      - name: Commit Updated DriverCache to Repository
+        if: ${{ inputs.inject_drivers && inputs.commit_updated_drivers }}
+        shell: pwsh
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add DriverCache/
+          $changes = git status --porcelain DriverCache/
+          if (-not [string]::IsNullOrWhiteSpace($changes)) {
+            git commit -m "chore(drivers): update cached OptiPlex 790 driver packages"
+            git push
           } else {
-            Write-Host "Build-OptiPlex790Drivers.ps1 not found; expecting pre-populated Drivers/ folder."
+            Write-Host "No changes in DriverCache/ to commit."
           }
 
       - name: Stage autounattend.xml
