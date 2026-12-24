@@ -1,48 +1,64 @@
-name: Build Custom Windows 11 ISO (OptiPlex 790)
+name: Build Custom Windows 11 ISO (Multi-Model Dell Skeleton)
 
 on:
   workflow_dispatch:
     inputs:
-      target:
-        description: 'Target Windows Build (e.g., windows-11, windows-1126h2)'
+      dell_model:
+        description: 'Target Dell Hardware Model'
         required: true
-        default: 'windows-11'
-      edition:
-        description: 'Windows Edition (pro, multi, core)'
+        default: 'optiplex-790'
+        type: choice
+        options:
+          - optiplex-790
+          - none-generic
+          - latitude-e7440
+          - precision-3620
+          - precision-3630
+          - xps-15-9575
+      windows_edition:
+        description: 'Windows 11 Edition (Automatically Updated to Latest Build)'
         required: true
-        default: 'pro'
-      architecture:
-        description: 'Architecture (x64, arm64)'
-        required: true
-        default: 'x64'
-      lang:
-        description: 'Language Code'
-        required: true
-        default: 'en-us'
-      revision:
-        description: 'Optional Specific Build Revision (leave blank for latest)'
-        required: false
-        default: ''
-      inject_drivers:
-        description: 'Slipstream Dell OptiPlex 790 (04AD) x64 Drivers'
-        type: boolean
+        default: 'Professional'
+        type: choice
+        options:
+          - Professional
+          - ProfessionalWorkstation
+          - Core
+          - Enterprise
+      include_model_drivers:
+        description: 'Slipstream Base Drivers for Selected Dell Model'
         required: true
         default: true
-      include_addon_hardware:
-        description: 'Include Add-on Hardware Drivers (W6600, Wi-Fi/BT, USB-C) [Enable after baseline test]'
         type: boolean
+      include_addon_hardware:
+        description: 'Inject Repo-Cached Add-on Hardware Drivers (DriverCache/Addon/)'
         required: true
         default: false
+        type: boolean
+      include_inbox_apps:
+        description: 'Include Built-in UWP Store Apps & Media Codecs (AV1, HEVC, VP9, WebP)'
+        required: true
+        default: true
+        type: boolean
+      install_office_c2r:
+        description: 'Stage Office Click-to-Run (ODT) for Silent First-Boot Install'
+        required: true
+        default: false
+        type: boolean
+      office_channel_and_suite:
+        description: 'Office Suite / Channel (if Office Staging is enabled)'
+        required: true
+        default: 'O365ProPlusRetail'
+        type: choice
+        options:
+          - O365ProPlusRetail
+          - ProPlus2024Volume
+          - ProPlus2021Volume
       commit_updated_drivers:
-        description: 'Commit refreshed DriverCache back to repository if online hashes changed'
-        type: boolean
+        description: 'Commit Refreshed Driver Cache & Hashes Back to Repo'
         required: true
         default: true
-      inject_autounattend:
-        description: 'Inject autounattend.xml into ISO root'
         type: boolean
-        required: true
-        default: true
 
 permissions:
   contents: write
@@ -50,103 +66,107 @@ permissions:
 jobs:
   build-iso:
     runs-on: windows-latest
-    timeout-minutes: 180
-
     steps:
+      - name: Free Runner Disk Space
+        shell: pwsh
+        run: |
+          Remove-Item -Path "C:\Program Files\dotnet" -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item -Path "C:\ProgramData\chocolatey" -Recurse -Force -ErrorAction SilentlyContinue
+          Get-PSDrive C | Select-Object Used, Free
+
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Maximize Runner Disk Space
-        shell: pwsh
-        run: |
-          Write-Host "Free disk space before cleanup:"
-          Get-PSDrive C | Select-Object Used, Free
-          Remove-Item -Path "C:\Android" -Recurse -Force -ErrorAction SilentlyContinue
-          Remove-Item -Path "C:\ProgramData\Package Cache\*" -Recurse -Force -ErrorAction SilentlyContinue
-          Write-Host "Free disk space after cleanup:"
-          Get-PSDrive C | Select-Object Used, Free
-
-      - name: Sync & Prepare Cached Dell OptiPlex 790 (04AD) Drivers
-        if: ${{ inputs.inject_drivers }}
+      - name: Sync & Stage Dell Model and Add-on Drivers
         shell: pwsh
         run: |
           $syncArgs = @(
-            "-RepoDriverCacheDir", "$PWD\DriverCache",
-            "-OutputDir", "$PWD\Drivers"
+            "-Model", "${{ inputs.dell_model }}"
           )
-          if ($env:INCLUDE_ADDONS -eq 'true') {
+          if ("${{ inputs.include_model_drivers }}" -eq "true") {
+            $syncArgs += "-IncludeModelDrivers"
+          }
+          if ("${{ inputs.include_addon_hardware }}" -eq "true") {
             $syncArgs += "-IncludeAddonHardware"
           }
-          & "$PWD\Scripts\Sync-OptiPlex790Drivers.ps1" @syncArgs
-        env:
-          INCLUDE_ADDONS: ${{ inputs.include_addon_hardware }}
+          & "$PWD\Scripts\Sync-DellModelDrivers.ps1" @syncArgs
 
-      - name: Commit Updated DriverCache to Repository
-        if: ${{ inputs.inject_drivers && inputs.commit_updated_drivers }}
+      - name: Stage Answer File & Optional Office ODT
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path "$PWD\ISO_Extra" -Force | Out-Null
+
+          $modelUnattend = "$PWD\Models\${{ inputs.dell_model }}\autounattend.xml"
+          $rootUnattend  = "$PWD\autounattend.xml"
+
+          if (Test-Path $modelUnattend) {
+            Write-Host "[UNATTEND] Using model-specific $modelUnattend"
+            Copy-Item -Path $modelUnattend -Destination "$PWD\ISO_Extra\autounattend.xml" -Force
+          } elseif (Test-Path $rootUnattend) {
+            Write-Host "[UNATTEND] Using root $rootUnattend"
+            Copy-Item -Path $rootUnattend -Destination "$PWD\ISO_Extra\autounattend.xml" -Force
+          }
+
+          if ("${{ inputs.install_office_c2r }}" -eq "true") {
+            $officeDir = "$PWD\Drivers\SetupComplete\Office"
+            New-Item -ItemType Directory -Path $officeDir -Force | Out-Null
+
+            $odtUrl = "https://microsoft.com"
+            $odtExe = "$env:TEMP\odt.exe"
+            Invoke-WebRequest -Uri $odtUrl -OutFile $odtExe -UseBasicParsing
+            Start-Process -FilePath $odtExe -ArgumentList "/quiet /extract:`"$officeDir`"" -Wait
+
+            $productId = "${{ inputs.office_channel_and_suite }}"
+            $channel = if ($productId -like "*Volume") { "PerpetualVL2024" } else { "Current" }
+            if ($productId -eq "ProPlus2021Volume") { $channel = "PerpetualVL2021" }
+
+            $configXml = @"
+          <Configuration>
+            <Add OfficeClientEdition="64" Channel="$channel">
+              <Product ID="$productId">
+                <Language ID="en-us" />
+              </Product>
+            </Add>
+            <Display Level="None" AcceptEULA="TRUE" />
+            <Property Name="AUTOACTIVATE" Value="1" />
+          </Configuration>
+          "@
+            Set-Content -Path "$officeDir\configuration.xml" -Value $configXml -Encoding UTF8
+          }
+
+      - name: Commit Updated Driver Cache (If Changed)
+        if: inputs.commit_updated_drivers == true
         shell: pwsh
         run: |
           git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git config user.email "41898282+github-actions[bot]@https://github.com"
           git add DriverCache/
-          $changes = git status --porcelain DriverCache/
-          if (-not [string]::IsNullOrWhiteSpace($changes)) {
-            git commit -m "chore(drivers): update cached OptiPlex 790 driver packages"
+          if (-not (git diff --cached --quiet)) {
+            git commit -m "chore(drivers): update cached drivers and SHA-256 manifest"
             git push
           } else {
-            Write-Host "No changes in DriverCache/ to commit."
-          }
-
-      - name: Stage autounattend.xml
-        if: ${{ inputs.inject_autounattend }}
-        shell: pwsh
-        run: |
-          if (Test-Path "$PWD\autounattend.xml") {
-            New-Item -ItemType Directory -Path "$PWD\ISO_Extra" -Force | Out-Null
-            Copy-Item -Path "$PWD\autounattend.xml" -Destination "$PWD\ISO_Extra\autounattend.xml" -Force
-          } else {
-            Write-Warning "autounattend.xml not found in repository root."
+            Write-Host "[CACHE] No driver cache changes to commit."
           }
 
       - name: Build Windows 11 ISO via UUP Dump
         shell: pwsh
         run: |
-          $argsList = @(
-            $env:TARGET,
-            "$PWD\output",
-            "-architecture", $env:ARCH,
-            "-edition", $env:EDITION,
-            "-lang", $env:LANG,
-            "-netfx3"
-          )
-          if ($env:INJECT_DRIVERS -eq 'true') {
-            $argsList += "-drivers"
-            $argsList += "-driversPath"
-            $argsList += "$PWD\Drivers\DISM_Ready"
+          $buildArgs = @{
+            Edition         = "${{ inputs.windows_edition }}"
+            IncludeApps     = ("${{ inputs.include_inbox_apps }}" -eq "true")
+            DriversDir      = "$PWD\Drivers\DISM_Ready"
+            SetupScriptsDir = "$PWD\Drivers\SetupComplete"
+            IsoExtraDir     = "$PWD\ISO_Extra"
+            InstallOffice   = ("${{ inputs.install_office_c2r }}" -eq "true")
           }
-          if ($env:INJECT_UNATTEND -eq 'true' -and (Test-Path "$PWD\ISO_Extra\autounattend.xml")) {
-            $argsList += "-autounattendPath"
-            $argsList += "$PWD\ISO_Extra\autounattend.xml"
-          }
-          if (-not [string]::IsNullOrWhiteSpace($env:REVISION)) {
-            $argsList += "-revision"
-            $argsList += $env:REVISION
-          }
-          & "$PWD\uup-dump-get-windows-iso.ps1" @argsList
-        env:
-          TARGET: ${{ inputs.target }}
-          ARCH: ${{ inputs.architecture }}
-          EDITION: ${{ inputs.edition }}
-          LANG: ${{ inputs.lang }}
-          REVISION: ${{ inputs.revision }}
-          INJECT_DRIVERS: ${{ inputs.inject_drivers }}
-          INJECT_UNATTEND: ${{ inputs.inject_autounattend }}
+          & "$PWD\uup-dump-get-windows-iso.ps1" @buildArgs
 
-      - name: Upload Built ISO & Metadata Artifacts
+      - name: Upload ISO & Checksum Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Windows11-OptiPlex790-${{ inputs.target }}-${{ inputs.edition }}-${{ inputs.architecture }}
+          name: Windows11-${{ inputs.dell_model }}-${{ inputs.windows_edition }}-ISO
           path: |
-            output/*.iso
-            output/*.iso.sha256.txt
-            output/*.iso.json
+            *.iso
+            *.iso.sha256.txt
+            *.iso.json
           retention-days: 7
