@@ -80,16 +80,12 @@ jobs:
       - name: Sync & Stage Dell Model and Add-on Drivers
         shell: pwsh
         run: |
-          $syncArgs = @(
-            "-Model", "${{ inputs.dell_model }}"
-          )
-          if ("${{ inputs.include_model_drivers }}" -eq "true") {
-            $syncArgs += "-IncludeModelDrivers"
+          $syncParams = @{
+            Model                = "${{ inputs.dell_model }}"
+            IncludeModelDrivers  = ("${{ inputs.include_model_drivers }}" -eq "true")
+            IncludeAddonHardware = ("${{ inputs.include_addon_hardware }}" -eq "true")
           }
-          if ("${{ inputs.include_addon_hardware }}" -eq "true") {
-            $syncArgs += "-IncludeAddonHardware"
-          }
-          & "$PWD\Scripts\Sync-DellModelDrivers.ps1" @syncArgs
+          & "$PWD\Scripts\Sync-DellModelDrivers.ps1" @syncParams
 
       - name: Stage Answer File & Optional Office ODT
         shell: pwsh

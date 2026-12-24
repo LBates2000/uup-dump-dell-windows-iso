@@ -64,7 +64,7 @@ $sevenZip = Get-7ZipPath
 function Resolve-MicrosoftCatalogUrl {
     param([string]$CatalogId)
 
-    $catalogBase = @("https://microsoft.com", "DownloadDialog.aspx") -join "/"
+    $catalogBase = @("https:/", "https://microsoft.com", "DownloadDialog.aspx") -join "/"
     $updateJson  = '[{"size":0,"languages":"","uidInfo":"' + $CatalogId + '","updateID":"' + $CatalogId + '"}]'
     $postBody    = "updateIDs=$([uri]::EscapeDataString($updateJson))"
 
