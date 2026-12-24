@@ -71,6 +71,7 @@ $convertConfigPath = Join-Path $buildDir "ConvertConfig.ini"
 if (Test-Path $convertConfigPath) {
     $config = Get-Content -Path $convertConfigPath -Raw
     $config = $config -replace '(?m)^AutoStart\s*=.*',  'AutoStart    =1'
+    $config = $config -replace '(?m)^AutoExit\s*=.*',   'AutoExit     =1'
     $config = $config -replace '(?m)^AddUpdates\s*=.*', 'AddUpdates   =1'
     $config = $config -replace '(?m)^ResetBase\s*=.*',  'ResetBase    =1'
     $config = $config -replace '(?m)^Cleanup\s*=.*',    'Cleanup      =1'
@@ -108,7 +109,7 @@ Push-Location $buildDir
 try {
     $cmdPath = Join-Path $buildDir "uup_download_windows.cmd"
     $cmdContent = Get-Content -Path $cmdPath -Raw
-    $cmdContent = $cmdContent -replace '(?i)pause', 'rem pause'
+    $cmdContent = $cmdContent -replace '(?im)^\s*pause\b.*$', 'rem pause'
     Set-Content -Path $cmdPath -Value $cmdContent -Encoding ASCII
 
     Write-Host "Executing uup_download_windows.cmd..."
