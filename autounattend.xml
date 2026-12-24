@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<unattend xmlns="urn:schemas-microsoft-com:unattend" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
-  <!-- 1. WindowsPE Pass: Bypass TPM 2.0, Secure Boot, RAM, and CPU checks for Dell OptiPlex 790 (Sandy Bridge) -->
+<unattend xmlns="urn:schemas-microsoft-com:unattend" xmlns:wcm="http://microsoft.com">
+  <!-- 1. WindowsPE Pass: Bypass Windows 11 hardware checks + Partition Disk 0 into 1GB EFI + 3 Equal OS Partitions -->
   <settings pass="windowsPE">
     <component name="Microsoft-Windows-International-Core-WinPE" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
       <SetupUILanguage>
@@ -33,19 +33,33 @@
           <Order>5</Order>
           <Path>reg add "HKLM\SYSTEM\Setup\LabConfig" /v BypassStorageCheck /t REG_DWORD /d 1 /f</Path>
         </RunSynchronousCommand>
+        <!-- Dynamically partition Disk 0 ONLY (leaves Disk 1 1TB exFAT Data HDD untouched):
+             Partition 1: 1024 MB FAT32 EFI System Partition (shared by Windows, Linux, OpenCore)
+             Partition 2: 16 MB Microsoft Reserved (MSR)
+             Partition 3: 1/3 remaining space NTFS (Windows)
+             Partition 4: 1/3 remaining space RAW/unformatted (Linux_Target)
+             Partition 5: remaining ~1/3 space exFAT (macOS_Target - ready for APFS erase in Disk Utility) -->
+        <RunSynchronousCommand wcm:action="add">
+          <Order>6</Order>
+          <Path>cmd /c "echo list disk > X:\dp_check.txt &amp;&amp; diskpart /s X:\dp_check.txt &amp;&amp; powershell -NoProfile -Command "$d=Get-Disk 0; $totalMB=[math]::Floor($d.Size/1MB); $usableMB=$totalMB - 1024 - 16 - 32; $osMB=[math]::Floor($usableMB/3); $dp=@('select disk 0','clean','convert gpt','create partition efi size=1024','format quick fs=fat32 label=SYSTEM','assign letter=S','create partition msr size=16','create partition primary size='+$osMB,'format quick fs=ntfs label=Windows','assign letter=C','create partition primary size='+$osMB,'create partition primary','format quick fs=exfat label=macOS_Target'); $dp | Set-Content X:\partition_disk0.txt -Encoding ASCII; diskpart /s X:\partition_disk0.txt""</Path>
+        </RunSynchronousCommand>
       </RunSynchronous>
-      <UserData>
-        <ProductKey>
-          <!-- Generic Windows 11 Pro KMS/Installation Key (activates automatically via digital license) -->
-          <Key>VK7JG-NPHTM-C97JM-9MPGT-3V66T</Key>
+      <ImageInstall>
+        <OSImage>
+          <InstallTo>
+            <DiskID>0</DiskID>
+            <PartitionID>3</PartitionID>
+          </InstallTo>
           <WillShowUI>OnError</WillShowUI>
-        </ProductKey>
+        </OSImage>
+      </ImageInstall>
+      <UserData>
         <AcceptEula>true</AcceptEula>
       </UserData>
     </component>
   </settings>
 
-  <!-- 2. Specialize Pass: Bypass Microsoft Account requirement and enforce Device Installation Restrictions -->
+  <!-- 2. Specialize Pass: Bypass Microsoft Account requirement and lock legacy OptiPlex 790 drivers -->
   <settings pass="specialize">
     <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
       <ComputerName>OPTIPLEX790</ComputerName>
@@ -53,12 +67,10 @@
     </component>
     <component name="Microsoft-Windows-Deployment" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
       <RunSynchronous>
-        <!-- Allow local account creation during OOBE -->
         <RunSynchronousCommand wcm:action="add">
           <Order>1</Order>
           <Path>reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\OOBE" /v BypassNRO /t REG_DWORD /d 1 /f</Path>
         </RunSynchronousCommand>
-        <!-- Prevent Windows Update from overwriting legacy Intel MEI (heci.inf) driver -->
         <RunSynchronousCommand wcm:action="add">
           <Order>2</Order>
           <Path>reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate" /v ExcludeWUDriversInQualityUpdate /t REG_DWORD /d 1 /f</Path>
@@ -71,9 +83,24 @@
           <Order>4</Order>
           <Path>reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\DeviceInstall\Restrictions" /v DenyDeviceIDsRetroactive /t REG_DWORD /d 0 /f</Path>
         </RunSynchronousCommand>
+        <!-- Lock 1: Legacy Intel MEI (heci.inf) -->
         <RunSynchronousCommand wcm:action="add">
           <Order>5</Order>
           <Path>reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\DeviceInstall\Restrictions\DenyDeviceIDs" /v 1 /t REG_SZ /d "PCI\VEN_8086&amp;DEV_1C3A" /f</Path>
+        </RunSynchronousCommand>
+        <!-- Lock 2: Legacy Realtek ALC269 High Definition Audio -->
+        <RunSynchronousCommand wcm:action="add">
+          <Order>6</Order>
+          <Path>reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\DeviceInstall\Restrictions\DenyDeviceIDs" /v 2 /t REG_SZ /d "HDAUDIO\FUNC_01&amp;VEN_10EC&amp;DEV_0269" /f</Path>
+        </RunSynchronousCommand>
+        <!-- Lock 3 & 4: Legacy Intel HD Graphics 2000/3000 (Sandy Bridge iGPU) -->
+        <RunSynchronousCommand wcm:action="add">
+          <Order>7</Order>
+          <Path>reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\DeviceInstall\Restrictions\DenyDeviceIDs" /v 3 /t REG_SZ /d "PCI\VEN_8086&amp;DEV_0102" /f</Path>
+        </RunSynchronousCommand>
+        <RunSynchronousCommand wcm:action="add">
+          <Order>8</Order>
+          <Path>reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\DeviceInstall\Restrictions\DenyDeviceIDs" /v 4 /t REG_SZ /d "PCI\VEN_8086&amp;DEV_0112" /f</Path>
         </RunSynchronousCommand>
       </RunSynchronous>
     </component>

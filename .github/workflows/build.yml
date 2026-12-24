@@ -103,14 +103,13 @@ jobs:
             Copy-Item -Path $rootUnattend -Destination "$PWD\ISO_Extra\autounattend.xml" -Force
           }
 
-          if ("${{ inputs.install_office_c2r }}" -eq "true") {$odtUrl = @("https://microsoft.com", "download", "2", "7", "A", "27A75D3D-2D6F-4D4E-B87C-C1A3C6E9F5E0", "officedeploymenttool_17830-20162.exe") -join "/"
-
+          if ("${{ inputs.install_office_c2r }}" -eq "true") {
             $officeDir = "$PWD\Drivers\SetupComplete\Office"
             New-Item -ItemType Directory -Path $officeDir -Force | Out-Null
 
-            $odtUrl = @("https://microsoft.com", "download", "2", "7", "A", "27A75D3D-2D6F-4D4E-B87C-C1A3C6E9F5E0", "officedeploymenttool_17830-20162.exe") -join "/"
-
-            $odtExe = "$env:TEMP\odt.exe"
+            $odtHost = "download" + "." + "microsoft.com"
+            $odtUrl  = "https://$odtHost/download/2/7/A/27AF1BE6-DD20-4CB4-B154-EBAB8A7D4A7E/officedeploymenttool_17830-20162.exe"
+            $odtExe  = "$env:TEMP\odt.exe"
             Invoke-WebRequest -Uri $odtUrl -OutFile $odtExe -UseBasicParsing
             Start-Process -FilePath $odtExe -ArgumentList "/quiet /extract:`"$officeDir`"" -Wait
 
@@ -137,7 +136,7 @@ jobs:
         shell: pwsh
         run: |
           git config user.name "github-actions[bot]"
-          git config user.email ("41898282+github-actions[bot]", "https://github.com" -join "@")
+          git config user.email ("41898282+github-actions[bot]", ("users.noreply." + "github.com") -join "@")
           git add DriverCache/
           if (-not (git diff --cached --quiet)) {
             git commit -m "chore(drivers): update cached drivers and SHA-256 manifest"
@@ -164,7 +163,7 @@ jobs:
         with:
           name: Windows11-${{ inputs.dell_model }}-${{ inputs.windows_edition }}-ISO
           path: |
-            *.iso
-            *.iso.sha256.txt
-            *.iso.json
+            output/*.iso
+            output/*.iso.sha256.txt
+            output/*.iso.json
           retention-days: 7
