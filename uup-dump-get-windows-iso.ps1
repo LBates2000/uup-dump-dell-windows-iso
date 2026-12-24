@@ -66,6 +66,20 @@ Write-Host "Downloading UUP converter package (Edition=$Edition, Apps=$appsFlag)
 Invoke-WebRequest -Uri $packageUrl -OutFile $zipPath -UseBasicParsing
 Expand-Archive -Path $zipPath -DestinationPath $buildDir -Force
 
+# Pre-stage bundled aria2c.exe and 7za.exe so uup_download_windows.cmd skips get_aria2.ps1
+$uupFilesDir = Join-Path $buildDir "files"
+New-Item -ItemType Directory -Path $uupFilesDir -Force | Out-Null
+
+$bundledAria2 = Join-Path $PWD "Utils\aria2\windows-x64\aria2c.exe"
+if (Test-Path $bundledAria2) {
+    Copy-Item -Path $bundledAria2 -Destination (Join-Path $uupFilesDir "aria2c.exe") -Force
+}
+
+$bundled7z = Join-Path $PWD "Utils\7z\windows-x64\7za.exe"
+if (Test-Path $bundled7z) {
+    Copy-Item -Path $bundled7z -Destination (Join-Path $uupFilesDir "7za.exe") -Force
+}
+
 # Patch ConvertConfig.ini for unattended build, latest updates, and driver integration
 $convertConfigPath = Join-Path $buildDir "ConvertConfig.ini"
 if (Test-Path $convertConfigPath) {
@@ -109,7 +123,7 @@ Push-Location $buildDir
 try {
     $cmdPath = Join-Path $buildDir "uup_download_windows.cmd"
     $cmdContent = Get-Content -Path $cmdPath -Raw
-    $cmdContent = $cmdContent -replace '(?im)^\s*pause\b.*$', 'rem pause'
+    $cmdContent = $cmdContent -replace '(?i)\bpause\b(\s*>\s*nul)?', 'rem pause'
     Set-Content -Path $cmdPath -Value $cmdContent -Encoding ASCII
 
     Write-Host "Executing uup_download_windows.cmd..."
