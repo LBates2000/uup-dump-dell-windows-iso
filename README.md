@@ -1,66 +1,36 @@
-# Custom Windows 11 ISO Builder (Multi-Model Dell & Offline Driver Cache)
+# Custom Windows 11 ISO Builder for Dell Systems
 
-An automated GitHub Actions pipeline built around **UUP dump** that creates up-to-date Windows 11 ISOs with slipstreamed Cumulative Updates, optional UWP apps/codecs, optional Office Click-to-Run staging, and hash-verified Dell model and add-on hardware drivers.
+Automates building updated Windows 11 ISO images via GitHub Actions with slipstreamed patches, optional inbox apps and codecs, optional Office Click-to-Run staging, and hash-checked Dell model and add-on hardware drivers.
 
----
+## Folder Structure
 
-## Repository Directory Layout
+- `.github/workflows/build.yml` — Workflow definition for model, edition, app, and Office options.
+- `DriverCache/` — Stores `driver_hashes.json`, per-model caches (`optiplex-790/`), and `Addon/` packages (`.zip`, `.cab`, or split `.7z.001+` archives).
+- `Models/` — Contains per-model `drivers.json` manifests (`optiplex-790`, `latitude-e7440`, `precision-3620`, `precision-3630`, `xps-15-9575`) and optional model-specific `autounattend.xml` overrides.
+- `Scripts/` — Holds `Sync-DellModelDrivers.ps1` alongside local helpers for enumerating hardware IDs and packaging AMD or Boot Camp drivers.
+- `autounattend.xml` — Default answer file configuring a 1 GB EFI partition, three equal OS partitions, and legacy driver blocks.
+- `uup-dump-get-windows-iso.ps1` — Queries UUP dump, configures conversion settings, and builds the final ISO.
 
-```text
-your-repo/
-├── .github/
-│   └── workflows/
-│       └── build.yml                          # GitHub Actions workflow with model, edition, apps & Office controls
-├── DriverCache/
-│   ├── driver_hashes.json                     # Auto-generated SHA-256 manifest for cached online downloads
-│   ├── optiplex-790/                          # Cached base model downloads (populated automatically on first run)
-│   └── Addon/                                 # Repo-maintained add-on hardware driver archives (.zip, .cab, .7z.001+)
-│       ├── AMD-Radeon-Pro-W6600-x64.7z.001    # Split <85 MB volumes for AMD Radeon Pro W6600
-│       ├── AMD-Radeon-Pro-W6600-x64.7z.002
-│       └── Apple_BCM94360CD_BootCamp_x64.zip  # Apple BCM94360CD Wi-Fi + Bluetooth Boot Camp drivers
-├── Models/
-│   ├── optiplex-790/
-│   │   ├── drivers.json                       # Per-model online/cached driver manifest
-│   │   └── autounattend.xml                   # (Optional) Model-specific answer file; overrides root autounattend.xml
-│   ├── latitude-e7440/
-│   │   └── drivers.json                       # Skeleton template ready to populate
-│   ├── precision-3620/
-│   │   └── drivers.json                       # Skeleton template ready to populate
-│   ├── precision-3630/
-│   │   └── drivers.json                       # Skeleton template ready to populate
-│   └── xps-15-9575/
-│       └── drivers.json                       # Skeleton template ready to populate
-├── Scripts/
-│   ├── Sync-DellModelDrivers.ps1              # Hash-verifies, caches, and extracts model + add-on drivers
-│   ├── Get-AddonHardwareIds.ps1               # Local helper to enumerate PCIe/USB Hardware IDs on a test PC
-│   ├── Package-AmdW6600Driver.ps1             # Trims and splits AMD Adrenalin drivers into <85 MB .7z volumes
-│   └── Package-BootCampWiFiBT.ps1             # Extracts Broadcom Wi-Fi + Apple BT from Brigadier Boot Camp ESDs
-├── autounattend.xml                           # Default unattended answer file (1GB EFI + 3 equal OS partitions + driver locks)
-└── uup-dump-get-windows-iso.ps1               # UUP dump API wrapper, ConvertConfig.ini patcher & ISO rebuilder
-```
+## Workflow Inputs
 
----
+Run **Build Custom Windows 11 ISO (Multi-Model Dell Skeleton)** from the **Actions** tab with these options:
 
-## Directory Responsibilities
+- **Target Model (`dell_model`)**: Picks the hardware profile (`optiplex-790` by default, or other supported Dell profiles).
+- **Edition (`windows_edition`)**: Chooses `Professional` (default), `ProfessionalWorkstation`, `Core`, or `Enterprise` with cumulative updates enabled.
+- **Model Drivers (`include_model_drivers`)**: Slipstreams base drivers for the chosen model (enabled by default).
+- **Add-on Drivers (`include_addon_hardware`)**: Injects all archives from `DriverCache/Addon/` into Windows `DriverStore` for offline detection (disabled by default).
+- **Inbox Apps (`include_inbox_apps`)**: Controls UWP Store apps and media codecs (`apps=1` when enabled).
+- **Office Staging (`install_office_c2r` & `office_channel_and_suite`)**: Stages the Office Deployment Tool and runs a silent install at first logon.
+- **Cache Updates (`commit_updated_drivers`)**: Commits refreshed driver files and hashes back to the repository.
 
-* **`DriverCache\<dell_model>\`** (e.g., `DriverCache\optiplex-790\`): Stores downloaded and hash-verified base model drivers defined in `Models\<dell_model>\drivers.json`.
-* **`DriverCache\Addon\`**: Stores repo-maintained add-on hardware driver archives (`.zip`, `.cab`, `.exe`, or split `.7z.001+` volumes). When `include_addon_hardware` is checked, every archive in `DriverCache\Addon\` is automatically discovered, extracted, and slipstreamed into Windows `DriverStore`.
-* **`Models\<dell_model>\drivers.json`**: Defines the driver downloads (`DirectUrl` or Microsoft Update `CatalogId`) for a specific Dell model.
-* **`Models\<dell_model>\autounattend.xml` (Optional)**: Overrides the root `autounattend.xml` when present for a given model.
+## Onboarding Another Dell Model
 
----
+1. Create `Models/<model-id>/` matching the option name in `build.yml`.
+2. Copy a template `drivers.json` into that folder and define each package using `DirectUrl`, `CatalogId`, or a pre-cached file under `DriverCache/<model-id>/`.
+3. Optionally place a custom `autounattend.xml` in `Models/<model-id>/` to override the root disk layout or driver locks.
 
-## GitHub Actions Workflow Options (`build.yml`)
+## Credits & Upstream Attribution
 
-Trigger the workflow under **Actions -> Build Custom Windows 11 ISO (Multi-Model Dell Skeleton) -> Run workflow**:
-
-| Input | Default | Description |
-| :--- | :--- | :--- |
-| **`dell_model`** | `optiplex-790` | Selects the target Dell hardware profile (`optiplex-790`, `none-generic`, `latitude-e7440`, `precision-3620`, `precision-3630`, `xps-15-9575`). |
-| **`windows_edition`** | `Professional` | Selects the Windows 11 edition (`Professional`, `ProfessionalWorkstation`, `Core`, `Enterprise`). Always pulls the latest public UUP build and integrates Cumulative Updates (`AddUpdates=1`). |
-| **`include_model_drivers`** | `true` | Downloads/verifies and slipstreams base drivers for the selected `dell_model`. |
-| **`include_addon_hardware`** | `false` | Slipstreams all archives in `DriverCache\Addon\` directly into Windows `DriverStore` so add-on cards work offline at install time or when plugged in later. |
-| **`include_inbox_apps`** | `true` | Passes `apps=1` to UUP dump to include built-in UWP Store apps and media codecs (AV1, HEVC, VP9, WebP). Uncheck for a stripped-down core OS image. |
-| **`install_office_c2r`** | `false` | Downloads Microsoft's Office Deployment Tool (ODT), generates `configuration.xml`, and configures `SetupComplete.cmd` to silently install Office on first boot. |
-| **`office_channel_and_suite`** | `O365ProPlusRetail-Current` | Selects the Office product ID and update channel when `install_office_c2r` is checked. |
-| **`commit_updated_drivers`** | `true` | Commits refreshed online driver archives and `DriverCache\driver_hashes.json` back to the repository. |
+- **Direct Fork Source:** Forked and adapted from [marcinmajsc/uup-dump-build-and-get-windows-iso](https://github.com "GitHub - marcinmajsc/uup-dump-build-and-get-windows-iso") by [@marcinmajsc](https://github.com "GitHub - marcinmajsc").
+- **Original Upstream Wrapper:** Based on [rgl/uup-dump-get-windows-iso](https://github.com "GitHub - rgl/uup-dump-get-windows-iso") by Rui Lopes ([@rgl](https://github.com "GitHub - rgl")).
+- **Windows UUP Download & Conversion Pipeline:** Powered by [UUP dump](https://uupdump.net "UUP dump") and the UUP converter scripts.
