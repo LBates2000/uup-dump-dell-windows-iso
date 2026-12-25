@@ -5,7 +5,7 @@
 
 .NOTES
     File: Scripts\Sync-DellModelDrivers.ps1
-    Version: 2026.12.24.14
+    Version: 2026.12.24.15
     Updated: 2026-12-24
 #>
 
@@ -32,7 +32,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$ScriptVersion = "2026.12.24.14"
+$ScriptVersion = "2026.12.24.15"
 Write-Host "==================================================================" -ForegroundColor Cyan
 Write-Host " Script File Version : Scripts\Sync-DellModelDrivers.ps1 v$ScriptVersion" -ForegroundColor Cyan
 Write-Host "==================================================================" -ForegroundColor Cyan
@@ -435,7 +435,18 @@ foreach ($item in $DownloadedItems) {
     }
 }
 
-# 4. Scan all extracted INFs and deduplicate by PnP Hardware ID (newest DriverVer wins)
+# 4. Scan all extracted INFs and deduplicate by PnP Hardware ID (pinned packages win first, then newest DriverVer)
+$PinnedHwIdOwner = @{}
+foreach ($pkg in $ResolvedPackages) {
+    if ($null -ne $pkg.PSObject.Properties["PinHardwareIds"] -and $pkg.PinHardwareIds) {
+        foreach ($pinHid in $pkg.PinHardwareIds) {
+            if (-not [string]::IsNullOrWhiteSpace($pinHid)) {
+                $PinnedHwIdOwner[$pinHid.Trim().ToUpperInvariant()] = $pkg.DellDriverId
+            }
+        }
+    }
+}
+
 $AllInfRecords = @()
 foreach ($entry in $ExtractedPackageDirs) {
     $infFiles = Get-ChildItem -LiteralPath $entry.RootDir -Filter "*.inf" -File -Recurse
@@ -452,14 +463,24 @@ foreach ($entry in $ExtractedPackageDirs) {
 $BestByHwId = @{}
 foreach ($rec in $AllInfRecords) {
     foreach ($hid in $rec.HardwareIds) {
+        $pinnedPkgId = if ($PinnedHwIdOwner.ContainsKey($hid)) { $PinnedHwIdOwner[$hid] } else { $null }
+        $recIsPinned = ($null -ne $pinnedPkgId) -and ($rec.SourcePackageId -eq $pinnedPkgId)
+
         if (-not $BestByHwId.ContainsKey($hid)) {
             $BestByHwId[$hid] = $rec
         }
         else {
             $existing = $BestByHwId[$hid]
-            $isNewer = ($rec.DriverVer -gt $existing.DriverVer) -or (($rec.DriverVer -eq $existing.DriverVer) -and ($rec.DriverDate -gt $existing.DriverDate))
-            if ($isNewer) {
+            $existingIsPinned = ($null -ne $pinnedPkgId) -and ($existing.SourcePackageId -eq $pinnedPkgId)
+
+            if ($recIsPinned -and (-not $existingIsPinned)) {
                 $BestByHwId[$hid] = $rec
+            }
+            elseif ($recIsPinned -eq $existingIsPinned) {
+                $isNewer = ($rec.DriverVer -gt $existing.DriverVer) -or (($rec.DriverVer -eq $existing.DriverVer) -and ($rec.DriverDate -gt $existing.DriverDate))
+                if ($isNewer) {
+                    $BestByHwId[$hid] = $rec
+                }
             }
         }
     }
@@ -555,8 +576,9 @@ foreach ($addonSrc in $AddonSources) {
     }
 }
 
-$InventoryRows | Export-Csv -LiteralPath $InventoryCsvPath -NoTypeInformation -Encoding UTF8
+$InventoryRows | Export-Csv -LiteralPath $InventoryCsvPath -Encoding UTF8
 Write-Host "=== Completed Sync for $DellModel | DISM_Ready INFs: $(($InventoryRows | Where-Object { $_.Status -eq 'DISM_Ready' }).Count) | Manifest: $InventoryCsvPath ===" -ForegroundColor Green
+
 
 
 
