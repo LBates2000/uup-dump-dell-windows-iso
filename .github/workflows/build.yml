@@ -17,9 +17,9 @@ on:
           - latitude-e7440
           - latitude-e6530
       windows_build:
-        description: 'Windows 11 Build / Release (e.g., 24H2 or 26100)'
+        description: 'Windows 11 Release/Build ("latest" = newest retail 26H2+ build, or specify e.g. 26H2 / 26300)'
         required: true
-        default: '24H2'
+        default: 'latest'
         type: string
       windows_edition:
         description: 'Windows 11 Edition SKU (e.g., Professional, ProfessionalWorkstation)'
@@ -39,7 +39,7 @@ on:
 
 env:
   TARGET_MODEL: ${{ github.event.inputs.dell_model }}
-  WIN_BUILD: ${{ github.event.inputs.windows_build }}
+  WIN_BUILD_INPUT: ${{ github.event.inputs.windows_build }}
   WIN_EDITION: ${{ github.event.inputs.windows_edition }}
 
 jobs:
@@ -74,6 +74,52 @@ jobs:
               Write-Host "Added ADK Oscdimg to PATH: $adkDir"
             }
           }
+
+      - name: Resolve Latest Windows 11 Retail Build via UUP dump API
+        shell: pwsh
+        run: |
+          $requested = "$env:WIN_BUILD_INPUT".Trim()
+          $resolvedRelease = $requested
+          $resolvedBuildLabel = $requested
+
+          if ($requested -match '^(latest|newest|auto)$') {
+            Write-Host "[UUP API] Querying UUP dump for newest Windows 11 amd64 retail build..." -ForegroundColor Cyan
+            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+            $apiUrl = "https://api.uupdump.net/listid.php?search=Windows%2011%20x64&sortByDate=1"
+            try {
+              $resp = Invoke-RestMethod -Uri $apiUrl -UseBasicParsing -TimeoutSec 30
+              $builds = @()
+              if ($resp -and $resp.response -and $resp.response.builds) {
+                $builds = @($resp.response.builds.PSObject.Properties | ForEach-Object { $_.Value })
+              }
+
+              # Prefer newest general availability / retail cumulative build (exclude Insider Canary/Dev/Beta/Server/ARM)
+              $retailCandidate = $builds | Where-Object {
+                $_.arch -eq "amd64" -and
+                $_.title -match "Windows 11" -and
+                $_.title -notmatch "Insider Preview|Dev Channel|Canary|Beta Channel|Server|ARM64|Next"
+              } | Select-Object -First 1
+
+              if ($retailCandidate -and $retailCandidate.build) {
+                $resolvedRelease = $retailCandidate.build.Trim()
+                $resolvedBuildLabel = $resolvedRelease
+                Write-Host "[UUP API] Resolved latest retail Windows 11 build: $resolvedRelease ($($retailCandidate.title))" -ForegroundColor Green
+              }
+              else {
+                Write-Warning "[UUP API] Could not isolate a retail build entry from API response; falling back to '26H2'."
+                $resolvedRelease = "26H2"
+                $resolvedBuildLabel = "26H2_latest"
+              }
+            }
+            catch {
+              Write-Warning "[UUP API] Lookup failed ($($_.Exception.Message)); falling back to '26H2'."
+              $resolvedRelease = "26H2"
+              $resolvedBuildLabel = "26H2_latest"
+            }
+          }
+
+          "WIN_RELEASE=$resolvedRelease" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "WIN_BUILD_LABEL=$resolvedBuildLabel" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Restore Dell DriverCache
         uses: actions/cache@v4
@@ -113,7 +159,8 @@ jobs:
           if (-not $uupScript) {
             throw "uup-dump-get-windows-iso.ps1 not found in repository!"
           }
-          & $uupScript.FullName -Release "$env:WIN_BUILD" -Edition "$env:WIN_EDITION" -OutputDir "$env:GITHUB_WORKSPACE\BuildWork\ISO_Raw"
+          Write-Host "Running $($uupScript.Name) for Release '$env:WIN_RELEASE' ($env:WIN_EDITION)..."
+          & $uupScript.FullName -Release "$env:WIN_RELEASE" -Edition "$env:WIN_EDITION" -OutputDir "$env:GITHUB_WORKSPACE\BuildWork\ISO_Raw"
 
       - name: Extract ISO, Inject Drivers via DISM, & Stage SetupComplete
         shell: pwsh
@@ -233,7 +280,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Path "BuildWork\Output" -Force | Out-Null
           $isoRoot = "$env:GITHUB_WORKSPACE\BuildWork\ISO_Root"
-          $outIso = "$env:GITHUB_WORKSPACE\BuildWork\Output\Win11_${env:WIN_BUILD}_${env:TARGET_MODEL}.iso"
+          $outIso = "$env:GITHUB_WORKSPACE\BuildWork\Output\Win11_${env:WIN_BUILD_LABEL}_${env:TARGET_MODEL}.iso"
           $etfsBoot = Join-Path $isoRoot "boot\etfsboot.com"
           $efisysBoot = Join-Path $isoRoot "efi\microsoft\boot\efisys.bin"
 
@@ -248,7 +295,7 @@ jobs:
       - name: Upload Built ISO & Driver Manifest Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Win11-${{ github.event.inputs.dell_model }}-${{ github.event.inputs.windows_build }}
+          name: Win11-${{ github.event.inputs.dell_model }}-${{ env.WIN_BUILD_LABEL }}
           path: |
             BuildWork\Output\*.iso
             BuildWork\Output\*.sha256
