@@ -64,20 +64,20 @@
       "required": true
     },
     {
-      "dellDriverId": "NGH46",
-      "description": "Intel Identity Protection Technology Driver (Executed via SetupComplete.cmd)",
-      "fallbackRelativePath": "FOLDER00705710M/3/Chipset_Driver_NGH46_WN_1.2.27.0_A05.EXE",
-      "os": "Win8.1",
+      "dellDriverId": "3H23X",
+      "description": "Intel Rapid Storage Technology Driver (Executed via SetupComplete.cmd)",
+      "fallbackRelativePath": "FOLDER79680M/1/SATA_DRVR_WIN_R291722.EXE",
+      "os": "Win10",
       "arch": "x64",
       "installMode": "setupComplete",
       "silentArgs": "/s",
       "required": true
     },
     {
-      "dellDriverId": "3H23X",
-      "description": "Intel Rapid Storage Technology Driver (Executed via SetupComplete.cmd)",
-      "fallbackRelativePath": "FOLDER79680M/1/SATA_DRVR_WIN_R291722.EXE",
-      "os": "Win10",
+      "dellDriverId": "NGH46",
+      "description": "Intel Identity Protection Technology Driver (Executed via SetupComplete.cmd)",
+      "fallbackRelativePath": "FOLDER00705710M/3/Chipset_Driver_NGH46_WN_1.2.27.0_A05.EXE",
+      "os": "Win8.1",
       "arch": "x64",
       "installMode": "setupComplete",
       "silentArgs": "/s",
