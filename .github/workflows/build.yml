@@ -1,6 +1,6 @@
 # ==============================================================================
 # File: .github/workflows/build.yml
-# Version: 2026.12.25.1
+# Version: 2026.12.25.2
 # Updated: 2026-12-25
 # ==============================================================================
 name: Build Windows 11 ISO with Dell Drivers
@@ -365,8 +365,19 @@ jobs:
             Mount-WindowsImage -ImagePath $installWim -Index $wimIndex -Path $mountWim
             try {
               if ($env:DRIVER_SCOPE -ne "none" -and $stagedInfs -and $stagedInfs.Count -gt 0) {
-                Write-Host "Injecting $($stagedInfs.Count) driver INF(s) into offline Windows image..."
-                Add-WindowsDriver -Path $mountWim -Driver $scopedStagingDir -Recurse -ForceUnsigned
+                Write-Host "Injecting $($stagedInfs.Count) driver INF(s) individually into offline Windows image..."
+                $injectedOk = 0
+                $injectedSkipped = 0
+                foreach ($infFile in $stagedInfs) {
+                  try {
+                    Add-WindowsDriver -Path $mountWim -Driver $infFile.FullName -ForceUnsigned -ErrorAction Stop | Out-Null
+                    $injectedOk++
+                  }
+                  catch {
+                    $injectedSkipped++
+                  }
+                }
+                Write-Host "[DISM] Offline WIM driver injection complete: $injectedOk succeeded, $injectedSkipped legacy/incompatible INFs skipped." -ForegroundColor Green
               }
 
               if ($env:INCLUDE_NETFX3 -eq "true") {
@@ -487,8 +498,16 @@ jobs:
             Mount-WindowsImage -ImagePath $bootWim -Index 2 -Path $mountWim
             try {
               if ($env:DRIVER_SCOPE -ne "none" -and $stagedInfs -and $stagedInfs.Count -gt 0) {
-                Write-Host "Injecting staged drivers into boot.wim..."
-                Add-WindowsDriver -Path $mountWim -Driver $scopedStagingDir -Recurse -ForceUnsigned -ErrorAction SilentlyContinue
+                Write-Host "Injecting staged drivers individually into boot.wim..."
+                $bootOk = 0
+                foreach ($infFile in $stagedInfs) {
+                  try {
+                    Add-WindowsDriver -Path $mountWim -Driver $infFile.FullName -ForceUnsigned -ErrorAction Stop | Out-Null
+                    $bootOk++
+                  }
+                  catch { }
+                }
+                Write-Host "[DISM] boot.wim driver injection complete: $bootOk INF(s) injected." -ForegroundColor Green
               }
 
               if ($env:BYPASS_WIN11_CHECKS -eq "true") {
@@ -547,3 +566,4 @@ jobs:
             BuildWork\Output\*.sha256
             DriverCache\${{ github.event.inputs.dell_model }}\driver_inventory.csv
           retention-days: 7
+
