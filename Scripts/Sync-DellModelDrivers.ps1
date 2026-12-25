@@ -5,7 +5,7 @@
 
 .NOTES
     File: Scripts\Sync-DellModelDrivers.ps1
-    Version: 2026.12.24.13
+    Version: 2026.12.24.14
     Updated: 2026-12-24
 #>
 
@@ -32,7 +32,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$ScriptVersion = "2026.12.24.13"
+$ScriptVersion = "2026.12.24.14"
 Write-Host "==================================================================" -ForegroundColor Cyan
 Write-Host " Script File Version : Scripts\Sync-DellModelDrivers.ps1 v$ScriptVersion" -ForegroundColor Cyan
 Write-Host "==================================================================" -ForegroundColor Cyan
@@ -250,7 +250,7 @@ function Expand-DellDriverPayload {
 
             $extracted = $false
             if ($null -ne $sevenZipExe) {
-                & $sevenZipExe x "`"$ArchivePath`"" "-o`"$ExtractTargetDir`"" -y | Out-Null
+                & $sevenZipExe x $ArchivePath "-o$ExtractTargetDir" -y | Out-Null
                 if ($LASTEXITCODE -eq 0 -and (Get-ChildItem -LiteralPath $ExtractTargetDir -Recurse -File | Measure-Object).Count -gt 0) {
                     $extracted = $true
                 }
@@ -557,6 +557,7 @@ foreach ($addonSrc in $AddonSources) {
 
 $InventoryRows | Export-Csv -LiteralPath $InventoryCsvPath -NoTypeInformation -Encoding UTF8
 Write-Host "=== Completed Sync for $DellModel | DISM_Ready INFs: $(($InventoryRows | Where-Object { $_.Status -eq 'DISM_Ready' }).Count) | Manifest: $InventoryCsvPath ===" -ForegroundColor Green
+
 
 
 
