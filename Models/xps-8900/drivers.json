@@ -1,0 +1,49 @@
+{
+  "model": "xps-8900",
+  "displayName": "Dell XPS 8900 Desktop",
+  "systemId": "06B8",
+  "dellWindows11Support": false,
+  "windows11Notes": "Not supported by Dell for Windows 11 (6th Gen Intel Core Skylake / Z170). Consumer XPS desktop without an enterprise CAB pack; uses Win10 x64 DUP packages from CatalogPC.cab.",
+  "catalogId": "",
+  "cabPacks": [],
+  "dupPackages": [
+    {
+      "dellDriverId": "GJTX1",
+      "description": "Intel 100 Series / Z170 Chipset Driver (Windows 10 x64, A01)",
+      "os": "Win10",
+      "arch": "x64",
+      "required": true
+    },
+    {
+      "dellDriverId": "X37VM",
+      "description": "Intel Management Engine Components Installer (Windows 10 x64, A01)",
+      "os": "Win10",
+      "arch": "x64",
+      "required": true
+    },
+    {
+      "dellDriverId": "02RN8",
+      "description": "Intel Rapid Storage Technology Driver (Windows 10 x64, A05)",
+      "os": "Win10",
+      "arch": "x64",
+      "required": true
+    },
+    {
+      "dellDriverId": "4FY5P",
+      "description": "Realtek ALC3861 High Definition Audio Driver (Windows 10 x64, A00)",
+      "os": "Win10",
+      "arch": "x64",
+      "required": false
+    }
+  ],
+  "addonSupport": {
+    "enabled": true,
+    "includeSharedAddons": true,
+    "cacheSubfolder": "Addon",
+    "expectedAddons": [
+      "NVIDIA GeForce RTX 4060",
+      "Intel X540-T2 Dual 10GbE NIC"
+    ],
+    "notes": "Consumer XPS 8900 has no Dell Command | Deploy CAB pack; uses Win10 DUPs + DriverCache\\xps-8900\\Addon\\ + _SharedAddons\\"
+  }
+}

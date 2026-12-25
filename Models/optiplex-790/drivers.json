@@ -1,42 +1,54 @@
-[
-  {
-    "Name": "Intel_HD_Graphics_2000_3000_9.17.10.4459",
-    "FileName": "intel_hd_9.17.10.4459_x64.cab",
-    "CatalogId": "35da9f56-3f31-4b6e-9cd7-7b89c3cfacdc",
-    "DellDriverId": "",
-    "DirectUrl": "",
-    "Notes": "Final WDDM 1.2 x64 driver (9.17.10.4459) for Sandy Bridge PCI\\VEN_8086&DEV_0102/0112/0122"
-  },
-  {
-    "Name": "Intel_MEI_Win8x64",
-    "FileName": "intel_mei_win8x64.exe",
-    "CatalogId": "",
-    "DellDriverId": "M0X71",
-    "DirectUrl": "",
-    "Notes": "Dell Windows 8 x64 Intel Management Engine Interface driver (heci.inf) for PCI\\VEN_8086&DEV_1C3A"
-  },
-  {
-    "Name": "Realtek_ALC269_HD_Audio_Win8x64",
-    "FileName": "realtek_alc269_win8x64.exe",
-    "CatalogId": "",
-    "DellDriverId": "594D4",
-    "DirectUrl": "",
-    "Notes": "Dell Windows 8 x64 Realtek ALC269 High Definition Audio driver for HDAUDIO\\FUNC_01&VEN_10EC&DEV_0269"
-  },
-  {
-    "Name": "Intel_82579LM_Gigabit_LAN_Win8x64",
-    "FileName": "intel_82579lm_win8x64.exe",
-    "CatalogId": "",
-    "DellDriverId": "9G5Y4",
-    "DirectUrl": "",
-    "Notes": "Dell Windows 8 x64 Intel 82579LM Gigabit Network Connection driver for PCI\\VEN_8086&DEV_1502"
-  },
-  {
-    "Name": "Intel_Q65_Chipset_INF_Win8x64",
-    "FileName": "intel_q65_chipset_win8x64.exe",
-    "CatalogId": "",
-    "DellDriverId": "W18H5",
-    "DirectUrl": "",
-    "Notes": "Dell Windows 8 x64 Intel 6 Series / Q65 Express Chipset Device Software for PCI\\VEN_8086&DEV_1C4C"
+{
+  "model": "optiplex-790",
+  "displayName": "Dell OptiPlex 790 (MT / DT / SFF / USFF)",
+  "systemId": "04AD",
+  "dellWindows11Support": false,
+  "windows11Notes": "Not supported by Dell for Windows 11 (2nd Gen Intel Core). Uses Win7 CAB + Win8.1 x64 DUPs with pinned MEI/HECI driver.",
+  "catalogId": "35da9f56-3f31-4b6e-9cd7-7b89c3cfacdc",
+  "cabPacks": [
+    {
+      "dellDriverId": "M0X71",
+      "description": "OptiPlex 790 Windows 7 Enterprise Driver CAB (A06)",
+      "os": "Win7",
+      "arch": "x64",
+      "required": true
+    }
+  ],
+  "dupPackages": [
+    {
+      "dellDriverId": "594D4",
+      "description": "Intel Management Engine Interface (MEI / HECI) Driver (Windows 8/8.1 x64)",
+      "os": "Win8.1",
+      "arch": "x64",
+      "pinHardwareIds": [
+        "PCI\\VEN_8086&DEV_1C3A",
+        "PCI\\VEN_8086&DEV_1C3A&SUBSYS_04AD1028"
+      ],
+      "required": true
+    },
+    {
+      "dellDriverId": "9G5Y4",
+      "description": "Intel Chipset Device Software / Q65 Express Driver (Windows 8/8.1 x64)",
+      "os": "Win8.1",
+      "arch": "x64",
+      "required": true
+    },
+    {
+      "dellDriverId": "W18H5",
+      "description": "Intel 82579LM Gigabit Ethernet LAN Driver (Windows 8/8.1 x64)",
+      "os": "Win8.1",
+      "arch": "x64",
+      "required": true
+    }
+  ],
+  "addonSupport": {
+    "enabled": true,
+    "includeSharedAddons": true,
+    "cacheSubfolder": "Addon",
+    "expectedAddons": [
+      "AMD Radeon Pro W6600",
+      "Boot Camp Wi-Fi / Bluetooth"
+    ],
+    "notes": "Place model-specific add-ons in DriverCache\\optiplex-790\\Addon\\ and fleet-wide add-ons in DriverCache\\_SharedAddons\\"
   }
-]
+}

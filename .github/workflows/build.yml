@@ -1,169 +1,256 @@
-name: Build Custom Windows 11 ISO (Multi-Model Dell Skeleton)
+name: Build Windows 11 ISO with Dell Drivers
 
 on:
   workflow_dispatch:
     inputs:
       dell_model:
-        description: 'Target Dell Hardware Model'
+        description: 'Target Dell Model (default: optiplex-790 for initial testing)'
         required: true
         default: 'optiplex-790'
         type: choice
         options:
           - optiplex-790
-          - none-generic
-          - latitude-e7440
-          - precision-3620
           - precision-3630
+          - precision-3620
+          - xps-8900
           - xps-15-9575
+          - latitude-e7440
+          - latitude-e6530
+      windows_build:
+        description: 'Windows 11 Build / Release (e.g., 24H2 or 26100)'
+        required: true
+        default: '24H2'
+        type: string
       windows_edition:
-        description: 'Windows 11 Edition (Automatically Updated to Latest Build)'
+        description: 'Windows 11 Edition SKU (e.g., Professional, ProfessionalWorkstation)'
         required: true
         default: 'Professional'
-        type: choice
-        options:
-          - Professional
-          - ProfessionalWorkstation
-          - Core
-          - Enterprise
-      include_model_drivers:
-        description: 'Slipstream Base Drivers for Selected Dell Model'
-        required: true
-        default: true
-        type: boolean
-      include_addon_hardware:
-        description: 'Inject Repo-Cached Add-on Hardware Drivers (DriverCache/Addon/)'
-        required: true
+        type: string
+      force_refresh_drivers:
+        description: 'Force re-download of CatalogPC.cab and Dell driver packages'
+        required: false
         default: false
         type: boolean
-      include_inbox_apps:
-        description: 'Include Built-in UWP Store Apps & Media Codecs (AV1, HEVC, VP9, WebP)'
-        required: true
-        default: true
-        type: boolean
-      install_office_c2r:
-        description: 'Stage Office Click-to-Run (ODT) for Silent First-Boot Install'
-        required: true
-        default: false
-        type: boolean
-      office_channel_and_suite:
-        description: 'Office Suite / Channel (if Office Staging is enabled)'
-        required: true
-        default: 'O365ProPlusRetail'
-        type: choice
-        options:
-          - O365ProPlusRetail
-          - ProPlus2024Volume
-          - ProPlus2021Volume
-      commit_updated_drivers:
-        description: 'Commit Refreshed Driver Cache & Hashes Back to Repo'
-        required: true
+      inject_autounattend:
+        description: 'Inject autounattend.xml (1GB EFI + 3 equal OS partitions + legacy driver locks)'
+        required: false
         default: true
         type: boolean
 
-permissions:
-  contents: write
+env:
+  TARGET_MODEL: ${{ github.event.inputs.dell_model }}
+  WIN_BUILD: ${{ github.event.inputs.windows_build }}
+  WIN_EDITION: ${{ github.event.inputs.windows_edition }}
 
 jobs:
   build-iso:
+    name: Build Win11 ISO (${{ github.event.inputs.dell_model }})
     runs-on: windows-latest
-    steps:
-      - name: Free Runner Disk Space
-        shell: pwsh
-        run: |
-          Remove-Item -Path "C:\Program Files\dotnet" -Recurse -Force -ErrorAction SilentlyContinue
-          Remove-Item -Path "C:\ProgramData\chocolatey" -Recurse -Force -ErrorAction SilentlyContinue
-          Get-PSDrive C | Select-Object Used, Free
+    timeout-minutes: 180
 
-      - name: Checkout Repository
+    steps:
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Sync & Stage Dell Model and Add-on Drivers
+      - name: Verify workspace paths and prerequisites
         shell: pwsh
         run: |
-          $syncParams = @{
-            Model                = "${{ inputs.dell_model }}"
-            IncludeModelDrivers  = ("${{ inputs.include_model_drivers }}" -eq "true")
-            IncludeAddonHardware = ("${{ inputs.include_addon_hardware }}" -eq "true")
+          Write-Host "Workspace: $env:GITHUB_WORKSPACE"
+          Write-Host "Target Model: $env:TARGET_MODEL"
+          $requiredFiles = @(
+            "Scripts\Sync-DellModelDrivers.ps1",
+            "Models\$env:TARGET_MODEL\drivers.json"
+          )
+          foreach ($f in $requiredFiles) {
+            if (-not (Test-Path -LiteralPath $f)) {
+              throw "Missing required file: $f"
+            }
           }
-          & "$PWD\Scripts\Sync-DellModelDrivers.ps1" @syncParams
+          if (-not (Get-Command oscdimg.exe -ErrorAction SilentlyContinue)) {
+            $adkOscdimg = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\Assessment and Deployment Kit\Deployment Tools\amd64\Oscdimg\oscdimg.exe" -ErrorAction SilentlyContinue
+            if ($adkOscdimg) {
+              $adkDir = Split-Path $adkOscdimg.FullName
+              "$adkDir" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+              Write-Host "Added ADK Oscdimg to PATH: $adkDir"
+            }
+          }
 
-      - name: Stage Answer File & Optional Office ODT
+      - name: Restore Dell DriverCache
+        uses: actions/cache@v4
+        with:
+          path: |
+            DriverCache\_Catalog
+            DriverCache\${{ github.event.inputs.dell_model }}\Downloads
+            DriverCache\${{ github.event.inputs.dell_model }}\Extracted
+          key: dell-drivers-${{ github.event.inputs.dell_model }}-${{ hashFiles(format('Models/{0}/drivers.json', github.event.inputs.dell_model)) }}
+          restore-keys: |
+            dell-drivers-${{ github.event.inputs.dell_model }}-
+
+      - name: Sync & Deduplicate Dell Model + Addon Drivers
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Path "$PWD\ISO_Extra" -Force | Out-Null
-
-          $modelUnattend = "$PWD\Models\${{ inputs.dell_model }}\autounattend.xml"
-          $rootUnattend  = "$PWD\autounattend.xml"
-
-          if (Test-Path $modelUnattend) {
-            Write-Host "[UNATTEND] Using model-specific $modelUnattend"
-            Copy-Item -Path $modelUnattend -Destination "$PWD\ISO_Extra\autounattend.xml" -Force
-          } elseif (Test-Path $rootUnattend) {
-            Write-Host "[UNATTEND] Using root $rootUnattend"
-            Copy-Item -Path $rootUnattend -Destination "$PWD\ISO_Extra\autounattend.xml" -Force
+          $syncArgs = @{
+            DellModel = "$env:TARGET_MODEL"
+            RepoRoot  = "$env:GITHUB_WORKSPACE"
           }
-
-          if ("${{ inputs.install_office_c2r }}" -eq "true") {
-            $officeDir = "$PWD\Drivers\SetupComplete\Office"
-            New-Item -ItemType Directory -Path $officeDir -Force | Out-Null
-
-            $odtHost = "download" + "." + "microsoft.com"
-            $odtUrl  = "https://$odtHost/download/2/7/A/27AF1BE6-DD20-4CB4-B154-EBAB8A7D4A7E/officedeploymenttool_17830-20162.exe"
-            $odtExe  = "$env:TEMP\odt.exe"
-            Invoke-WebRequest -Uri $odtUrl -OutFile $odtExe -UseBasicParsing
-            Start-Process -FilePath $odtExe -ArgumentList "/quiet /extract:`"$officeDir`"" -Wait
-
-            $productId = "${{ inputs.office_channel_and_suite }}"
-            $channel = if ($productId -like "*Volume") { "PerpetualVL2024" } else { "Current" }
-            if ($productId -eq "ProPlus2021Volume") { $channel = "PerpetualVL2021" }
-
-            $configXml = @"
-          <Configuration>
-            <Add OfficeClientEdition="64" Channel="$channel">
-              <Product ID="$productId">
-                <Language ID="en-us" />
-              </Product>
-            </Add>
-            <Display Level="None" AcceptEULA="TRUE" />
-            <Property Name="AUTOACTIVATE" Value="1" />
-          </Configuration>
-          "@
-            Set-Content -Path "$officeDir\configuration.xml" -Value $configXml -Encoding UTF8
+          if ("${{ github.event.inputs.force_refresh_drivers }}" -eq "true") {
+            $syncArgs["ForceRefresh"] = $true
           }
+          & ".\Scripts\Sync-DellModelDrivers.ps1" @syncArgs
 
-      - name: Commit Updated Driver Cache (If Changed)
-        if: inputs.commit_updated_drivers == true
+          $dismReady = "DriverCache\$env:TARGET_MODEL\DISM_Ready"
+          $infCount = (Get-ChildItem -LiteralPath $dismReady -Filter "*.inf" -File -Recurse).Count
+          if ($infCount -eq 0) {
+            throw "No INF drivers staged in $dismReady!"
+          }
+          Write-Host "Verified $infCount x64 INF driver(s) ready for DISM injection."
+
+      - name: Acquire Windows 11 Base ISO via UUP dump
         shell: pwsh
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email ("41898282+github-actions[bot]", ("users.noreply." + "github.com") -join "@")
-          git add DriverCache/
-          if (-not (git diff --cached --quiet)) {
-            git commit -m "chore(drivers): update cached drivers and SHA-256 manifest"
-            git push
-          } else {
-            Write-Host "[CACHE] No driver cache changes to commit."
+          New-Item -ItemType Directory -Path "BuildWork\ISO_Raw" -Force | Out-Null
+          $uupScript = Get-ChildItem -Path "." -Filter "uup-dump-get-windows-iso.ps1" -Recurse | Select-Object -First 1
+          if (-not $uupScript) {
+            throw "uup-dump-get-windows-iso.ps1 not found in repository!"
           }
+          & $uupScript.FullName -Release "$env:WIN_BUILD" -Edition "$env:WIN_EDITION" -OutputDir "$env:GITHUB_WORKSPACE\BuildWork\ISO_Raw"
 
-      - name: Build Windows 11 ISO via UUP Dump
+      - name: Extract ISO, Inject Drivers via DISM, & Stage SetupComplete
         shell: pwsh
         run: |
-          $buildArgs = @{
-            Edition         = "${{ inputs.windows_edition }}"
-            IncludeApps     = ("${{ inputs.include_inbox_apps }}" -eq "true")
-            DriversDir      = "$PWD\Drivers\DISM_Ready"
-            SetupScriptsDir = "$PWD\Drivers\SetupComplete"
-            IsoExtraDir     = "$PWD\ISO_Extra"
-            InstallOffice   = ("${{ inputs.install_office_c2r }}" -eq "true")
+          $rawIso = Get-ChildItem -Path "BuildWork\ISO_Raw" -Filter "*.iso" -Recurse | Select-Object -First 1
+          if (-not $rawIso) {
+            throw "No base ISO produced by UUP dump step."
           }
-          & "$PWD\uup-dump-get-windows-iso.ps1" @buildArgs
 
-      - name: Upload ISO & Checksum Artifacts
+          $isoRoot = "$env:GITHUB_WORKSPACE\BuildWork\ISO_Root"
+          $mountWim = "$env:GITHUB_WORKSPACE\BuildWork\Mount_WIM"
+          $dismReady = "$env:GITHUB_WORKSPACE\DriverCache\$env:TARGET_MODEL\DISM_Ready"
+          $modelConfig = Get-Content -LiteralPath "Models\$env:TARGET_MODEL\drivers.json" -Raw | ConvertFrom-Json
+
+          New-Item -ItemType Directory -Path $isoRoot, $mountWim -Force | Out-Null
+
+          Write-Host "Mounting base ISO: $($rawIso.FullName)"
+          $mountResult = Mount-DiskImage -ImagePath $rawIso.FullName -PassThru
+          $driveLetter = ($mountResult | Get-Volume).DriveLetter
+          try {
+            Copy-Item -Path "${driveLetter}:\*" -Destination $isoRoot -Recurse -Force
+          }
+          finally {
+            Dismount-DiskImage -ImagePath $rawIso.FullName
+          }
+
+          # Remove read-only attributes from copied ISO tree
+          Get-ChildItem -LiteralPath $isoRoot -Recurse | ForEach-Object {
+            if ($_.Attributes -band [IO.FileAttributes]::ReadOnly) {
+              $_.Attributes = $_.Attributes -bxor [IO.FileAttributes]::ReadOnly
+            }
+          }
+
+          $installWim = Join-Path $isoRoot "sources\install.wim"
+          $installEsd = Join-Path $isoRoot "sources\install.esd"
+          if (-not (Test-Path -LiteralPath $installWim) -and (Test-Path -LiteralPath $installEsd)) {
+            Write-Host "Converting install.esd -> install.wim ..."
+            dism /Export-Image /SourceImageFile:"$installEsd" /SourceIndex:1 /DestinationImageFile:"$installWim" /Compress:max /CheckIntegrity
+            Remove-Item -LiteralPath $installEsd -Force
+          }
+
+          # Determine target WIM index for requested edition
+          $images = Get-WindowsImage -ImagePath $installWim
+          $targetImg = $images | Where-Object { $_.ImageName -match $env:WIN_EDITION } | Select-Object -First 1
+          if (-not $targetImg) {
+            $targetImg = $images | Select-Object -First 1
+          }
+          $wimIndex = $targetImg.ImageIndex
+          Write-Host "Mounting install.wim Index $wimIndex ($($targetImg.ImageName)) ..."
+
+          Mount-WindowsImage -ImagePath $installWim -Index $wimIndex -Path $mountWim
+          try {
+            Write-Host "Injecting staged drivers from $dismReady into offline Windows image..."
+            Add-WindowsDriver -Path $mountWim -Driver $dismReady -Recurse -ForceUnsigned
+
+            # Stage SetupComplete.cmd + offline driver store copy for legacy/pinned driver enforcement (e.g., OptiPlex 790 MEI)
+            $scriptsDest = Join-Path $mountWim "Windows\Setup\Scripts"
+            $oemDriversDest = Join-Path $scriptsDest "DellDrivers"
+            New-Item -ItemType Directory -Path $oemDriversDest -Force | Out-Null
+            Copy-Item -Path "$dismReady\*" -Destination $oemDriversDest -Recurse -Force
+
+            $pinnedIds = @()
+            if ($modelConfig.dupPackages) {
+              foreach ($dup in $modelConfig.dupPackages) {
+                if ($null -ne $dup.PSObject.Properties["pinHardwareIds"] -and $dup.pinHardwareIds) {
+                  $pinnedIds += @($dup.pinHardwareIds)
+                }
+              }
+            }
+
+            $setupCmdLines = @(
+              "@echo off",
+              "echo [SetupComplete] Enforcing Dell driver bindings for $env:TARGET_MODEL...",
+              "pnputil.exe /add-driver `"%WINDIR%\Setup\Scripts\DellDrivers\*.inf`" /subdirs /install"
+            )
+
+            if ($pinnedIds.Count -gt 0) {
+              $setupCmdLines += "reg add `"HKLM\SOFTWARE\Policies\Microsoft\Windows\DeviceInstall\Restrictions`" /v DenyDeviceIDs /t REG_DWORD /d 1 /f"
+              $setupCmdLines += "reg add `"HKLM\SOFTWARE\Policies\Microsoft\Windows\DeviceInstall\Restrictions`" /v DenyDeviceIDsRetroactive /t REG_DWORD /d 0 /f"
+              $idx = 1
+              foreach ($hid in ($pinnedIds | Select-Object -Unique)) {
+                $setupCmdLines += "reg add `"HKLM\SOFTWARE\Policies\Microsoft\Windows\DeviceInstall\Restrictions\DenyDeviceIDs`" /v $idx /t REG_SZ /d `"$hid`" /f"
+                $idx++
+              }
+            }
+
+            $setupCmdPath = Join-Path $scriptsDest "SetupComplete.cmd"
+            $setupCmdLines -join "`r`n" | Set-Content -LiteralPath $setupCmdPath -Encoding ASCII
+          }
+          finally {
+            Dismount-WindowsImage -Path $mountWim -Save
+          }
+
+          # Also inject boot-critical storage/chipset drivers into boot.wim index 2 (Windows Setup)
+          $bootWim = Join-Path $isoRoot "sources\boot.wim"
+          if (Test-Path -LiteralPath $bootWim) {
+            Write-Host "Injecting drivers into boot.wim (Index 2)..."
+            Mount-WindowsImage -ImagePath $bootWim -Index 2 -Path $mountWim
+            try {
+              Add-WindowsDriver -Path $mountWim -Driver $dismReady -Recurse -ForceUnsigned -ErrorAction SilentlyContinue
+            }
+            finally {
+              Dismount-WindowsImage -Path $mountWim -Save
+            }
+          }
+
+          if ("${{ github.event.inputs.inject_autounattend }}" -eq "true") {
+            $unattendSrc = Get-ChildItem -Path "." -Filter "autounattend.xml" -Recurse | Select-Object -First 1
+            if ($unattendSrc) {
+              Copy-Item -LiteralPath $unattendSrc.FullName -Destination (Join-Path $isoRoot "autounattend.xml") -Force
+              Write-Host "Injected autounattend.xml into ISO root."
+            }
+          }
+
+      - name: Build Bootable UEFI/BIOS ISO with oscdimg
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path "BuildWork\Output" -Force | Out-Null
+          $isoRoot = "$env:GITHUB_WORKSPACE\BuildWork\ISO_Root"
+          $outIso = "$env:GITHUB_WORKSPACE\BuildWork\Output\Win11_${env:WIN_BUILD}_${env:TARGET_MODEL}.iso"
+          $etfsBoot = Join-Path $isoRoot "boot\etfsboot.com"
+          $efisysBoot = Join-Path $isoRoot "efi\microsoft\boot\efisys.bin"
+
+          oscdimg.exe -m -o -u2 -udfver102 -bootdata:2#p0,e,b"$etfsBoot"#pEF,e,b"$efisysBoot" "$isoRoot" "$outIso"
+          if (-not (Test-Path -LiteralPath $outIso)) {
+            throw "oscdimg.exe failed to produce $outIso"
+          }
+          $hash = (Get-FileHash -LiteralPath $outIso -Algorithm SHA256).Hash
+          "$hash  $(Split-Path -Leaf $outIso)" | Set-Content -LiteralPath "$outIso.sha256" -Encoding ASCII
+          Write-Host "Built ISO: $outIso (SHA256: $hash)"
+
+      - name: Upload Built ISO & Driver Manifest Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Windows11-${{ inputs.dell_model }}-${{ inputs.windows_edition }}-ISO
+          name: Win11-${{ github.event.inputs.dell_model }}-${{ github.event.inputs.windows_build }}
           path: |
-            output/*.iso
-            output/*.iso.sha256.txt
-            output/*.iso.json
+            BuildWork\Output\*.iso
+            BuildWork\Output\*.sha256
+            DriverCache\${{ github.event.inputs.dell_model }}\driver_inventory.csv
           retention-days: 7

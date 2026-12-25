@@ -1,9 +1,27 @@
-[
-  {
-    "Name": "Example_Dell_Command_Deploy_Driver_Pack",
-    "FileName": "MODEL-WIN10-A00-XXXXX.CAB",
-    "CatalogId": "",
-    "DirectUrl": "",
-    "Notes": "Template entry: add a Dell downloads.dell.com CAB/EXE URL, a Microsoft Update Catalog GUID, or place the file directly in DriverCache/<model-id>/"
+{
+  "model": "xps-15-9575",
+  "displayName": "Dell XPS 15 9575 2-in-1",
+  "systemId": "081F",
+  "dellWindows11Support": false,
+  "windows11Notes": "Not tested/supported by Dell or Microsoft for Windows 11 (Intel Core i7-8705G Kaby Lake-G excluded from Win11 CPU list). Uses Win10 Driver Pack GJDT1 (A07).",
+  "catalogId": "",
+  "cabPacks": [
+    {
+      "dellDriverId": "GJDT1",
+      "description": "XPS 15 9575 Windows 10 Driver Pack (A07 - Intel Kaby Lake-G / Radeon RX Vega M GL)",
+      "os": "Win10",
+      "arch": "x64",
+      "required": true
+    }
+  ],
+  "dupPackages": [],
+  "addonSupport": {
+    "enabled": true,
+    "includeSharedAddons": true,
+    "cacheSubfolder": "Addon",
+    "expectedAddons": [
+      "Wacom Active Pen / Touch HID"
+    ],
+    "notes": "Drop packaged add-on driver folders into DriverCache\\xps-15-9575\\Addon\\ or DriverCache\\_SharedAddons\\"
   }
-]
+}

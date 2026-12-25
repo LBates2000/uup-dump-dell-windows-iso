@@ -1,0 +1,25 @@
+{
+  "model": "latitude-e6530",
+  "displayName": "Dell Latitude E6530",
+  "systemId": "0534",
+  "dellWindows11Support": false,
+  "windows11Notes": "Not supported by Dell for Windows 11 (3rd Gen Intel Core Ivy Bridge). Uses Win10 Driver Pack PXT6R (A01).",
+  "catalogId": "",
+  "cabPacks": [
+    {
+      "dellDriverId": "PXT6R",
+      "description": "Latitude E6530 Windows 10 Driver Pack (A01)",
+      "os": "Win10",
+      "arch": "x64",
+      "required": true
+    }
+  ],
+  "dupPackages": [],
+  "addonSupport": {
+    "enabled": true,
+    "includeSharedAddons": true,
+    "cacheSubfolder": "Addon",
+    "expectedAddons": [],
+    "notes": "Drop packaged add-on driver folders into DriverCache\\latitude-e6530\\Addon\\ or DriverCache\\_SharedAddons\\"
+  }
+}

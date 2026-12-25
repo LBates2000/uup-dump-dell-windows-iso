@@ -1,9 +1,29 @@
-[
-  {
-    "Name": "Example_Dell_Command_Deploy_Driver_Pack",
-    "FileName": "MODEL-WIN10-A00-XXXXX.CAB",
-    "CatalogId": "",
-    "DirectUrl": "",
-    "Notes": "Template entry: add a Dell downloads.dell.com CAB/EXE URL, a Microsoft Update Catalog GUID, or place the file directly in DriverCache/<model-id>/"
+{
+  "model": "precision-3630",
+  "displayName": "Dell Precision 3630 Tower",
+  "systemId": "0874",
+  "dellWindows11Support": true,
+  "windows11Notes": "Officially tested and supported by Dell for Windows 11 (8th/9th Gen Core & Xeon E-2100/E-2200). Uses native Win11 Driver Pack T7F59.",
+  "catalogId": "",
+  "cabPacks": [
+    {
+      "dellDriverId": "T7F59",
+      "description": "Precision 3630 Windows 11 Driver Pack (A00)",
+      "os": "Win11",
+      "arch": "x64",
+      "required": true
+    }
+  ],
+  "dupPackages": [],
+  "addonSupport": {
+    "enabled": true,
+    "includeSharedAddons": true,
+    "cacheSubfolder": "Addon",
+    "expectedAddons": [
+      "Intel Alpine Ridge Thunderbolt 3 AIC",
+      "Intel X540/X550 Dual 10GbE NIC",
+      "NVIDIA RTX 3080 Ti FE / RTX 3060 / AMD Radeon RX 6700 XT"
+    ],
+    "notes": "Drop packaged add-on driver folders into DriverCache\\precision-3630\\Addon\\ or DriverCache\\_SharedAddons\\"
   }
-]
+}

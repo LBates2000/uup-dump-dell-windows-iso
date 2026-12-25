@@ -1,9 +1,28 @@
-[
-  {
-    "Name": "Example_Dell_Command_Deploy_Driver_Pack",
-    "FileName": "MODEL-WIN10-A00-XXXXX.CAB",
-    "CatalogId": "",
-    "DirectUrl": "",
-    "Notes": "Template entry: add a Dell downloads.dell.com CAB/EXE URL, a Microsoft Update Catalog GUID, or place the file directly in DriverCache/<model-id>/"
+{
+  "model": "precision-3620",
+  "displayName": "Dell Precision Tower 3620",
+  "systemId": "06B7",
+  "dellWindows11Support": false,
+  "windows11Notes": "Not supported by Dell for Windows 11 (6th/7th Gen Core & Xeon E3-1200 v5/v6). Uses Win10 Driver Pack 2NHP8 (A12).",
+  "catalogId": "",
+  "cabPacks": [
+    {
+      "dellDriverId": "2NHP8",
+      "description": "Precision T3620 Windows 10 Enterprise Driver Pack (A12)",
+      "os": "Win10",
+      "arch": "x64",
+      "required": true
+    }
+  ],
+  "dupPackages": [],
+  "addonSupport": {
+    "enabled": true,
+    "includeSharedAddons": true,
+    "cacheSubfolder": "Addon",
+    "expectedAddons": [
+      "Thunderbolt 3 AIC",
+      "Dual 10GbE NIC"
+    ],
+    "notes": "Drop packaged add-on driver folders into DriverCache\\precision-3620\\Addon\\ or DriverCache\\_SharedAddons\\"
   }
-]
+}
