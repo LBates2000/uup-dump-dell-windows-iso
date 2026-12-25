@@ -3,28 +3,89 @@
   "displayName": "Dell OptiPlex 790 (MT / DT / SFF / USFF)",
   "systemId": "04AD",
   "dellWindows11Support": false,
-  "windows11Notes": "Not supported by Dell for Windows 11 (2nd Gen Intel Core). Uses Win7 A09 CAB (GTMXV) + Win8/8.1 x64 DUPs.",
+  "windows11Notes": "Not supported by Dell for Windows 11 (2nd Gen Intel Core). Uses Win7 A09 CAB (GTMXV) + Win8/8.1 x64 DUPs + Win10 RST DUP + companion Win7 OEM INFs (AMT7 SOL, Q65 Chipset, Realtek ALC269) with pinned MEI/HECI driver (MPGY4).",
   "catalogId": "35da9f56-3f31-4b6e-9cd7-7b89c3cfacdc",
   "cabPacks": [
     {
       "dellDriverId": "GTMXV",
       "description": "OptiPlex 790 Windows 7 Enterprise Driver CAB (A09)",
       "fallbackRelativePath": "FOLDER02584344M/1/790-win7-A09-GTMXV.CAB",
+      "md5": "BE7F4A1C011158C98DB0B8007FC6E13D",
       "os": "Win7",
+      "arch": "x64",
+      "required": true
+    }
+  ],
+  "dupPackages": [
+    {
+      "dellDriverId": "MPGY4",
+      "description": "Intel Management Engine 7.1 Components Installer (Windows 8/8.1 x64)",
+      "fallbackRelativePath": "FOLDER01332975M/3/Chipset_Driver_MPGY4_WN_7.1.70.1205_A05.EXE",
+      "os": "Win8.1",
       "arch": "x64",
       "pinHardwareIds": [
         "PCI\\VEN_8086&DEV_1C3A",
         "PCI\\VEN_8086&DEV_1C3A&SUBSYS_04AD1028"
       ],
       "required": true
-    }
-  ],
-  "dupPackages": [
+    },
     {
-      "dellDriverId": "594D4",
-      "description": "Realtek ALC269 HD Audio Driver (Windows 8/8.1 x64)",
-      "fallbackRelativePath": "FOLDER01693556M/3/Audio_Driver_594D4_WN_6.0.1.5985_A14.EXE",
+      "dellDriverId": "TJ4TV",
+      "description": "Intel Unified AMT 7 Management Interface / SOL Driver (Windows 7 x64)",
+      "fallbackRelativePath": "chipset/DRVR_WIN_R298379.EXE",
+      "os": "Win7",
+      "arch": "x64",
+      "pinHardwareIds": [
+        "PCI\\VEN_8086&DEV_1C3D",
+        "PCI\\VEN_8086&DEV_1C3D&SUBSYS_04AD1028"
+      ],
+      "required": true
+    },
+    {
+      "dellDriverId": "T7WCW",
+      "description": "Intel Q65 Express Chipset Device Software (Windows 7 x64)",
+      "fallbackRelativePath": "FOLDER25684M/1/DRVR_WIN_R293337.EXE",
+      "os": "Win7",
+      "arch": "x64",
+      "required": true
+    },
+    {
+      "dellDriverId": "NNGMH",
+      "description": "Intel Ethernet Controller Driver (Windows 8/8.1 x64)",
+      "fallbackRelativePath": "FOLDER01433678M/3/Network_Driver_NNGMH_WN_18.1.0.0_A08.EXE",
       "os": "Win8.1",
+      "arch": "x64",
+      "required": true
+    },
+    {
+      "dellDriverId": "W74GJ",
+      "description": "Intel HD, HD 2000/2500/3000/4000 Graphics Driver (Windows 8/8.1 x64)",
+      "fallbackRelativePath": "FOLDER02303341M/3/Video_Driver_W74GJ_WN_9.17.10.3517_A15.EXE",
+      "os": "Win8.1",
+      "arch": "x64",
+      "required": true
+    },
+    {
+      "dellDriverId": "X5K1K",
+      "description": "Realtek ALC269 High Definition Audio Driver (Windows 7 x64)",
+      "fallbackRelativePath": "audio/DRVR_WIN_R289789.EXE",
+      "os": "Win7",
+      "arch": "x64",
+      "required": true
+    },
+    {
+      "dellDriverId": "NGH46",
+      "description": "Intel Identity Protection Technology Driver (Windows 8/8.1 x64)",
+      "fallbackRelativePath": "FOLDER00705710M/3/Chipset_Driver_NGH46_WN_1.2.27.0_A05.EXE",
+      "os": "Win8.1",
+      "arch": "x64",
+      "required": true
+    },
+    {
+      "dellDriverId": "3H23X",
+      "description": "Intel Rapid Storage Technology Driver (Windows 10 x64)",
+      "fallbackRelativePath": "FOLDER79680M/1/SATA_DRVR_WIN_R291722.EXE",
+      "os": "Win10",
       "arch": "x64",
       "required": true
     }
