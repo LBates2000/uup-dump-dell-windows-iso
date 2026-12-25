@@ -126,6 +126,11 @@ try {
     $cmdContent = $cmdContent -replace '(?i)\bpause\b(\s*>\s*nul)?', 'echo.'
     Set-Content -Path $cmdPath -Value $cmdContent -Encoding ASCII
 
+    $getAria2Script = Join-Path $uupFilesDir "get_aria2.ps1"
+    if ((Test-Path -LiteralPath (Join-Path $uupFilesDir "aria2c.exe")) -and (Test-Path -LiteralPath $getAria2Script)) {
+        Set-Content -LiteralPath $getAria2Script -Value 'if (Test-Path "files\aria2c.exe") { exit 0 } else { exit 1 }' -Encoding ASCII
+    }
+
     Write-Host "Executing uup_download_windows.cmd..."
     cmd /c uup_download_windows.cmd
     if ($LASTEXITCODE -ne 0) {
@@ -194,3 +199,4 @@ $metadata = [PSCustomObject]@{
 $metadata | ConvertTo-Json -Depth 10 | Set-Content -Path "$destIsoPath.json" -Encoding UTF8
 
 Write-Host "Build complete: $destIsoPath (SHA256: $hash)"
+
