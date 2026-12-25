@@ -1,0 +1,56 @@
+{
+  "description": "Media codec & Dolby/DTS OEM extension bundle. Offline .appx/.msixbundle/.xml files placed in Codecs\\Packages\\ are provisioned into install.wim during build; Install-Codecs.ps1 handles runtime appx/exe installers and optional Store/winget resolution.",
+  "offlineAppxPackages": [
+    {
+      "name": "HEVC Video Extensions from Device Manufacturer",
+      "storeProductId": "9N4WGH0Z6VHQ",
+      "wingetId": "9N4WGH0Z6VHQ",
+      "notes": "Drop Microsoft.HEVCVideoExtension_*.appxbundle (+ License.xml if available) into Codecs\\Packages\\ for 100% offline DISM provisioning."
+    },
+    {
+      "name": "VP9 Video Extensions",
+      "storeProductId": "9N4D0MSMP0PT",
+      "wingetId": "9N4D0MSMP0PT",
+      "notes": "Drop Microsoft.VP9VideoExtensions_*.appxbundle into Codecs\\Packages\\."
+    },
+    {
+      "name": "AV1 Video Extension",
+      "storeProductId": "9MVZQVXJBQ9V",
+      "wingetId": "9MVZQVXJBQ9V",
+      "notes": "Drop Microsoft.AV1VideoExtension_*.appxbundle into Codecs\\Packages\\."
+    },
+    {
+      "name": "MPEG-2 Video Extension",
+      "storeProductId": "9N95Q1ZZPMH4",
+      "wingetId": "9N95Q1ZZPMH4",
+      "notes": "Required for legacy DVD / MPEG-2 hardware decoding in native Windows players."
+    },
+    {
+      "name": "Dolby Access OEM",
+      "storeProductId": "9P7646QPH1Q0",
+      "wingetId": "9P7646QPH1Q0",
+      "notes": "Drop DolbyLaboratories.DolbyAccessOEM_*.msixbundle into Codecs\\Packages\\ (install before OEM Access Key EXE)."
+    },
+    {
+      "name": "Dolby Digital Plus Decoder OEM",
+      "storeProductId": "9NVJQJBDKN97",
+      "wingetId": "9NVJQJBDKN97",
+      "notes": "Drop DolbyLaboratories.DolbyDigitalPlusDecoderOEM_*.appxbundle into Codecs\\Packages\\."
+    },
+    {
+      "name": "DTS Sound Unbound",
+      "storeProductId": "9PJ0NKL8P0SB",
+      "wingetId": "9PJ0NKL8P0SB",
+      "notes": "Drop DTSInc.DTSSoundUnbound_*.appxbundle into Codecs\\Packages\\."
+    }
+  ],
+  "orderedExeInstallers": [
+    {
+      "fileName": "Dolby-Atmos-Application-OEM-Access-Key.exe",
+      "silentArgs": "/s",
+      "enabled": false,
+      "notes": "Place Dell/OEM Dolby Atmos Access Key EXE in Codecs\\Packages\\ and set enabled: true so it runs AFTER the Appx/MSIX bundles are provisioned."
+    }
+  ],
+  "enableOnlineStoreFallback": false
+}

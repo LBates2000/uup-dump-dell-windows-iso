@@ -1,0 +1,48 @@
+{
+  "description": "Declarative application bundle installed during SetupComplete via winget and/or local offline installers in Apps\\OfflineInstallers\\",
+  "wingetApps": [
+    {
+      "id": "7zip.7zip",
+      "name": "7-Zip",
+      "enabled": true
+    },
+    {
+      "id": "Notepad++.Notepad++",
+      "name": "Notepad++",
+      "enabled": true
+    },
+    {
+      "id": "REALiX.HWiNFO",
+      "name": "HWiNFO64",
+      "enabled": true
+    },
+    {
+      "id": "VideoLAN.VLC",
+      "name": "VLC Media Player",
+      "enabled": true
+    },
+    {
+      "id": "clsid2.mpc-hc",
+      "name": "MPC-HC (clsid2)",
+      "enabled": false
+    },
+    {
+      "id": "Microsoft.PowerToys",
+      "name": "Microsoft PowerToys",
+      "enabled": false
+    },
+    {
+      "id": "Microsoft.VisualStudioCode",
+      "name": "Visual Studio Code",
+      "enabled": false
+    }
+  ],
+  "offlineInstallers": [
+    {
+      "fileName": "example-installer.exe",
+      "silentArgs": "/S",
+      "enabled": false,
+      "notes": "Place offline .exe or .msi installers in Apps\\OfflineInstallers\\ and set enabled: true"
+    }
+  ]
+}
