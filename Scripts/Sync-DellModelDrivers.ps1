@@ -1,44 +1,22 @@
 <#
 .SYNOPSIS
-    Downloads, verifies, extracts, deduplicates, and stages Dell model drivers (CAB + DUPs)
-    alongside model-scoped and fleet-shared Addon drivers for offline Windows 11 DISM slipstreaming.
+    Downloads, verifies, extracts, deduplicates, and stages x64 drivers for a target Dell model
+    using Dell's static CatalogPC.cab catalog and local DriverCache add-on directories.
 
-.DESCRIPTION
-    Reads Models\<DellModel>\drivers.json, resolves direct download URLs from Dell's official
-    CatalogPC.cab, verifies SHA-256/MD5 hashes, extracts CAB and Dell Update Packages (.exe),
-    prunes 32-bit payloads, deduplicates x64 INFs by PnP Hardware ID and DriverVer into
-    DISM_Ready, archives older versions into Superseded_Old, and integrates both:
-      1. Fleet-wide add-ons from DriverCache\_SharedAddons\<AddonName>\ (when enabled)
-      2. Model-scoped add-ons from DriverCache\<DellModel>\Addon\<AddonName>\
-
-    Respects per-addon "enabled": true/false inside optional addon.json manifests.
-
-.PARAMETER DellModel
-    Model slug matching the directory name under Models\ (e.g., 'optiplex-790', 'precision-3630', 'xps-8900').
-
-.PARAMETER RepoRoot
-    Root path of the repository. Defaults to the parent of the Scripts\ directory.
-
-.PARAMETER CacheRoot
-    Root path for DriverCache. Defaults to '<RepoRoot>\DriverCache'.
-
-.PARAMETER DownloadOnly
-    Downloads and extracts packages into DriverCache without building the final DISM_Ready staging tree.
-
-.PARAMETER ForceRefresh
-    Forces re-download of CatalogPC.cab and driver packages even if already cached.
+.NOTES
+    File: Scripts\Sync-DellModelDrivers.ps1
+    Version: 2026.12.24.7
+    Updated: 2026-12-24
 #>
 
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
+    [ValidateSet("optiplex-790", "precision-3630", "precision-3620", "xps-8900", "xps-15-9575", "latitude-e7440", "latitude-e6530")]
     [string]$DellModel,
 
     [Parameter(Mandatory = $false)]
     [string]$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path,
-
-    [Parameter(Mandatory = $false)]
-    [string]$CacheRoot,
 
     [Parameter(Mandatory = $false)]
     [switch]$DownloadOnly,
@@ -49,58 +27,58 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-if (-not $CacheRoot) {
-    $CacheRoot = Join-Path $RepoRoot "DriverCache"
+$ScriptVersion = "2026.12.24.7"
+Write-Host "==================================================================" -ForegroundColor Cyan
+Write-Host " Script File Version : Scripts\Sync-DellModelDrivers.ps1 v$ScriptVersion" -ForegroundColor Cyan
+Write-Host "==================================================================" -ForegroundColor Cyan
+
+$ModelsDir        = Join-Path $RepoRoot "Models"
+$DriverCacheRoot  = Join-Path $RepoRoot "DriverCache"
+$CatalogCacheDir  = Join-Path $DriverCacheRoot "_Catalog"
+$SharedAddonsDir  = Join-Path $DriverCacheRoot "_SharedAddons"
+$ModelConfigPath  = Join-Path (Join-Path $ModelsDir $DellModel) "drivers.json"
+
+if (-not (Test-Path -LiteralPath $ModelConfigPath)) {
+    throw "Model configuration not found: $ModelConfigPath"
 }
 
-$DellDownloadBase = "https://downloads.dell.com"
-$CatalogCabUrl    = "$DellDownloadBase/catalog/CatalogPC.cab"
+$ModelConfig = Get-Content -LiteralPath $ModelConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json
 
-$ModelConfigPath  = Join-Path (Join-Path (Join-Path $RepoRoot "Models") $DellModel) "drivers.json"
-$ModelCacheDir    = Join-Path $CacheRoot $DellModel
-$DownloadsDir     = Join-Path $ModelCacheDir "Downloads"
-$ExtractedDir     = Join-Path $ModelCacheDir "Extracted"
-$DismReadyDir     = Join-Path $ModelCacheDir "DISM_Ready"
-$SupersededDir    = Join-Path $ModelCacheDir "Superseded_Old"
-$AddonDir         = Join-Path $ModelCacheDir "Addon"
-$SharedAddonsDir  = Join-Path $CacheRoot "_SharedAddons"
-$SharedCatalogDir = Join-Path $CacheRoot "_Catalog"
+$ModelCacheDir      = Join-Path $DriverCacheRoot $DellModel
+$DownloadsDir       = Join-Path $ModelCacheDir "Downloads"
+$ExtractedDir       = Join-Path $ModelCacheDir "Extracted"
+$DismReadyDir       = Join-Path $ModelCacheDir "DISM_Ready"
+$SupersededDir      = Join-Path $ModelCacheDir "Superseded_Old"
+$AddonStagingDir    = Join-Path $ModelCacheDir "Addon"
+$InventoryCsvPath   = Join-Path $ModelCacheDir "driver_inventory.csv"
 
-foreach ($dir in @($CacheRoot, $ModelCacheDir, $DownloadsDir, $ExtractedDir, $DismReadyDir, $SupersededDir, $AddonDir, $SharedAddonsDir, $SharedCatalogDir)) {
+foreach ($dir in @($CatalogCacheDir, $SharedAddonsDir, $DownloadsDir, $ExtractedDir, $DismReadyDir, $SupersededDir, $AddonStagingDir)) {
     if (-not (Test-Path -LiteralPath $dir)) {
         New-Item -ItemType Directory -Path $dir -Force | Out-Null
     }
 }
 
-if (-not (Test-Path -LiteralPath $ModelConfigPath)) {
-    throw "Model configuration not found at: $ModelConfigPath"
-}
-
-$ModelConfig = Get-Content -LiteralPath $ModelConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json
 Write-Host "=== Sync-DellModelDrivers: $($ModelConfig.displayName) [$DellModel] ===" -ForegroundColor Cyan
-
-if ($null -ne $ModelConfig.PSObject.Properties["dellWindows11Support"] -and (-not [bool]$ModelConfig.dellWindows11Support)) {
-    Write-Host "[Notice] Dell does not officially support Windows 11 on $DellModel; staging legacy/Win10 x64 drivers for bypass slipstreaming." -ForegroundColor Yellow
+if (-not [bool]$ModelConfig.officialWin11Support) {
+    Write-Warning "Dell does not officially support Windows 11 on $DellModel; staging legacy/Win10 x64 drivers for bypass slipstreaming."
 }
 
-function Get-DellCatalogXml {
-    [CmdletBinding()]
+function Get-CatalogXmlDocument {
     param(
-        [string]$CatalogDir,
-        [string]$CabUrl,
+        [string]$CacheDir,
         [switch]$Refresh
     )
 
-    $cabPath = Join-Path $CatalogDir "CatalogPC.cab"
-    $xmlPath = Join-Path $CatalogDir "CatalogPC.xml"
+    $cabUrl  = "https://downloads.dell.com/catalog/CatalogPC.cab"
+    $cabPath = Join-Path $CacheDir "CatalogPC.cab"
+    $xmlPath = Join-Path $CacheDir "CatalogPC.xml"
 
-    $needsDownload = $Refresh -or (-not (Test-Path -LiteralPath $cabPath)) -or ((Get-Item -LiteralPath $cabPath).LastWriteTime -lt (Get-Date).AddDays(-7))
-
-    if ($needsDownload) {
-        Write-Host "[Catalog] Downloading CatalogPC.cab from $CabUrl ..." -ForegroundColor Yellow
-        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-        Invoke-WebRequest -Uri $CabUrl -OutFile $cabPath -UseBasicParsing
+    $needDownload = $Refresh -or (-not (Test-Path -LiteralPath $cabPath)) -or (((Get-Date) - (Get-Item -LiteralPath $cabPath).LastWriteTime).TotalHours -gt 24)
+    if ($needDownload) {
+        Write-Host "[Catalog] Downloading CatalogPC.cab from $cabUrl ..." -ForegroundColor Yellow
+        Invoke-WebRequest -Uri $cabUrl -OutFile $cabPath -UseBasicParsing
         if (Test-Path -LiteralPath $xmlPath) {
             Remove-Item -LiteralPath $xmlPath -Force
         }
@@ -108,160 +86,98 @@ function Get-DellCatalogXml {
 
     if (-not (Test-Path -LiteralPath $xmlPath)) {
         Write-Host "[Catalog] Expanding CatalogPC.cab -> CatalogPC.xml ..." -ForegroundColor Yellow
-        $expandArgs = @("`"$cabPath`"", "-F:CatalogPC.xml", "`"$CatalogDir`"")
-        $proc = Start-Process -FilePath "expand.exe" -ArgumentList $expandArgs -Wait -NoNewWindow -PassThru
-        if ($proc.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $xmlPath)) {
-            throw "Failed to expand CatalogPC.cab (ExitCode: $($proc.ExitCode))"
+        # Explicitly pass destination file path ($xmlPath) rather than directory path so expand.exe never tries to overwrite CatalogPC.cab onto itself
+        $proc = Start-Process -FilePath "expand.exe" -ArgumentList @("`"$cabPath`"", "`"$xmlPath`"") -Wait -NoNewWindow -PassThru
+        if ($proc.ExitCode -ne 0 -or (-not (Test-Path -LiteralPath $xmlPath))) {
+            throw "Failed to expand CatalogPC.cab -> $xmlPath (ExitCode: $($proc.ExitCode))"
         }
     }
 
-    return $xmlPath
-}
-
-function Build-CatalogIndex {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory = $true)]
-        [string]$XmlPath,
-
-        [Parameter(Mandatory = $true)]
-        [string[]]$TargetReleaseIds
-    )
-
-    $lookup = @{}
-    $wanted = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-    foreach ($id in $TargetReleaseIds) {
-        if (-not [string]::IsNullOrWhiteSpace($id)) {
-            [void]$wanted.Add($id.Trim())
-        }
-    }
-
-    if ($wanted.Count -eq 0) {
-        return $lookup
-    }
-
-    Write-Host "[Catalog] Indexing CatalogPC.xml for ReleaseIDs: $($wanted -join ', ') ..." -ForegroundColor Cyan
-
-    $settings = New-Object System.Xml.XmlReaderSettings
-    $settings.IgnoreWhitespace = $true
-    $settings.IgnoreComments = $true
-
-    $reader = [System.Xml.XmlReader]::Create($XmlPath, $settings)
-    try {
-        while ($reader.Read()) {
-            if ($reader.NodeType -eq [System.Xml.XmlNodeType]::Element -and $reader.Name -eq "SoftwareComponent") {
-                $relId      = $reader.GetAttribute("releaseID")
-                $relPath    = $reader.GetAttribute("path")
-                $hashMD5    = $reader.GetAttribute("hashMD5")
-                $hashSHA256 = $reader.GetAttribute("hashSHA256")
-                $vendorVer  = $reader.GetAttribute("vendorVersion")
-                $dellVer   = $reader.GetAttribute("dellVersion")
-
-                if ($relId -and $wanted.Contains($relId) -and $relPath) {
-                    $normalizedRelPath = $relPath.TrimStart('/')
-                    $fullUrl = "$DellDownloadBase/$normalizedRelPath"
-                    $fileName = [System.IO.Path]::GetFileName($normalizedRelPath)
-
-                    if (-not $lookup.ContainsKey($relId)) {
-                        $lookup[$relId] = [PSCustomObject]@{
-                            ReleaseID     = $relId
-                            RelativePath  = $normalizedRelPath
-                            Url           = $fullUrl
-                            FileName      = $fileName
-                            HashMD5       = $hashMD5
-                            HashSHA256    = $hashSHA256
-                            VendorVersion = $vendorVer
-                            DellVersion   = $dellVer
-                        }
-                    }
-                }
-            }
-        }
-    }
-    finally {
-        $reader.Dispose()
-    }
-
-    return $lookup
+    Write-Host "[Catalog] Loading CatalogPC.xml ..." -ForegroundColor DarkGray
+    [xml]$xmlDoc = Get-Content -LiteralPath $xmlPath -Raw -Encoding UTF8
+    return $xmlDoc
 }
 
 function Resolve-DellDriverUrl {
-    [CmdletBinding()]
     param(
+        [Parameter(Mandatory = $true)]
+        [xml]$CatalogXml,
+
         [Parameter(Mandatory = $true)]
         [string]$DellDriverId,
 
-        [Parameter(Mandatory = $true)]
-        [hashtable]$CatalogIndex,
-
         [Parameter(Mandatory = $false)]
-        [string]$FallbackUrl
+        [string]$FallbackRelativePath = ""
     )
 
-    if ($CatalogIndex.ContainsKey($DellDriverId)) {
-        return $CatalogIndex[$DellDriverId]
+    $baseHost = "https://downloads.dell.com"
+    if ($CatalogXml.Manifest -and $CatalogXml.Manifest.baseLocation) {
+        $loc = $CatalogXml.Manifest.baseLocation.TrimEnd("/")
+        if ($loc -match "^https?://") {
+            $baseHost = $loc
+        }
+        else {
+            $baseHost = "https://$loc"
+        }
     }
 
-    if (-not [string]::IsNullOrWhiteSpace($FallbackUrl)) {
-        Write-Warning "[Resolve] ReleaseID '$DellDriverId' not found in CatalogPC.xml; using explicit fallback URL."
+    $targetIdUpper = $DellDriverId.Trim().ToUpperInvariant()
+    $matchedComponent = $null
+
+    foreach ($comp in $CatalogXml.Manifest.SoftwareComponent) {
+        $compReleaseId = if ($comp.releaseID) { $comp.releaseID.Trim().ToUpperInvariant() } else { "" }
+        $compPath      = if ($comp.path) { $comp.path.Trim() } else { "" }
+
+        if ($compReleaseId -eq $targetIdUpper -or ($compPath -match "(?i)/$targetIdUpper/")) {
+            $matchedComponent = $comp
+            break
+        }
+    }
+
+    if ($null -ne $matchedComponent) {
+        $relPath = $matchedComponent.path.TrimStart("/")
+        $fullUrl = "$baseHost/$relPath"
+        $hashVal = ""
+        $hashAlg = ""
+        if ($matchedComponent.hashMD5) {
+            $hashVal = $matchedComponent.hashMD5.Trim()
+            $hashAlg = "MD5"
+        }
         return [PSCustomObject]@{
-            ReleaseID     = $DellDriverId
-            RelativePath  = $null
-            Url           = $FallbackUrl
-            FileName      = [System.IO.Path]::GetFileName(([Uri]$FallbackUrl).AbsolutePath)
-            HashMD5       = $null
-            HashSHA256    = $null
-            VendorVersion = $null
-            DellVersion   = $null
+            DellDriverId   = $DellDriverId
+            Url            = $fullUrl
+            FileName       = [System.IO.Path]::GetFileName($relPath)
+            VendorVersion  = $matchedComponent.vendorVersion
+            DellVersion    = $matchedComponent.dellVersion
+            ReleaseDate    = $matchedComponent.dateTime
+            ExpectedHash   = $hashVal
+            HashAlgorithm  = $hashAlg
+            Source         = "CatalogPC.xml"
         }
     }
 
-    throw "Unable to resolve DellDriverId '$DellDriverId' in CatalogPC.cab and no fallback URL was provided."
+    if (-not [string]::IsNullOrWhiteSpace($FallbackRelativePath)) {
+        $cleanRel = $FallbackRelativePath.TrimStart("/")
+        return [PSCustomObject]@{
+            DellDriverId   = $DellDriverId
+            Url            = "$baseHost/$cleanRel"
+            FileName       = [System.IO.Path]::GetFileName($cleanRel)
+            VendorVersion  = ""
+            DellVersion    = ""
+            ReleaseDate    = ""
+            ExpectedHash   = ""
+            HashAlgorithm  = ""
+            Source         = "FallbackPath"
+        }
+    }
+
+    throw "Unable to resolve DellDriverId '$DellDriverId' in CatalogPC.xml and no fallbackRelativePath was provided."
 }
 
-function Test-PackageIntegrity {
-    [CmdletBinding()]
+function Invoke-VerifiedDownload {
     param(
         [Parameter(Mandatory = $true)]
-        [string]$FilePath,
-
-        [Parameter(Mandatory = $false)]
-        [string]$ExpectedSha256,
-
-        [Parameter(Mandatory = $false)]
-        [string]$ExpectedMd5
-    )
-
-    if (-not (Test-Path -LiteralPath $FilePath)) {
-        return $false
-    }
-
-    if (-not [string]::IsNullOrWhiteSpace($ExpectedSha256)) {
-        $actual = (Get-FileHash -LiteralPath $FilePath -Algorithm SHA256).Hash
-        if ($actual -ne $ExpectedSha256.Trim()) {
-            Write-Warning "SHA256 mismatch for $FilePath (Expected: $ExpectedSha256, Actual: $actual)"
-            return $false
-        }
-        return $true
-    }
-
-    if (-not [string]::IsNullOrWhiteSpace($ExpectedMd5)) {
-        $actual = (Get-FileHash -LiteralPath $FilePath -Algorithm MD5).Hash
-        if ($actual -ne $ExpectedMd5.Trim()) {
-            Write-Warning "MD5 mismatch for $FilePath (Expected: $ExpectedMd5, Actual: $actual)"
-            return $false
-        }
-        return $true
-    }
-
-    return ((Get-Item -LiteralPath $FilePath).Length -gt 0)
-}
-
-function Invoke-PackageDownload {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory = $true)]
-        [PSCustomObject]$ResolvedEntry,
+        [PSCustomObject]$PackageMeta,
 
         [Parameter(Mandatory = $true)]
         [string]$DestinationDir,
@@ -269,353 +185,308 @@ function Invoke-PackageDownload {
         [switch]$Refresh
     )
 
-    $destFile = Join-Path $DestinationDir $ResolvedEntry.FileName
-    $valid = $false
-
-    if ((Test-Path -LiteralPath $destFile) -and (-not $Refresh)) {
-        $valid = Test-PackageIntegrity -FilePath $destFile -ExpectedSha256 $ResolvedEntry.HashSHA256 -ExpectedMd5 $ResolvedEntry.HashMD5
-        if ($valid) {
-            Write-Host "[Cache Hit] $($ResolvedEntry.ReleaseID) -> $($ResolvedEntry.FileName)" -ForegroundColor Green
-            return $destFile
-        }
-        Write-Warning "[Cache Invalid] Re-downloading $($ResolvedEntry.FileName)..."
-        Remove-Item -LiteralPath $destFile -Force
-    }
-
-    Write-Host "[Download] $($ResolvedEntry.ReleaseID): $($ResolvedEntry.Url)" -ForegroundColor Yellow
-    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-    Invoke-WebRequest -Uri $ResolvedEntry.Url -OutFile $destFile -UseBasicParsing
-
-    if (-not (Test-PackageIntegrity -FilePath $destFile -ExpectedSha256 $ResolvedEntry.HashSHA256 -ExpectedMd5 $ResolvedEntry.HashMD5)) {
-        throw "Integrity verification failed after downloading $($ResolvedEntry.Url)"
-    }
-
-    return $destFile
-}
-
-function Expand-DellDriverPackage {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory = $true)]
-        [string]$PackagePath,
-
-        [Parameter(Mandatory = $true)]
-        [string]$TargetDir
-    )
-
-    if (Test-Path -LiteralPath $TargetDir) {
-        Remove-Item -LiteralPath $TargetDir -Recurse -Force
-    }
-    New-Item -ItemType Directory -Path $TargetDir -Force | Out-Null
-
-    $ext = [System.IO.Path]::GetExtension($PackagePath).ToLowerInvariant()
-    if ($ext -eq ".cab") {
-        Write-Host "[Extract CAB] $([System.IO.Path]::GetFileName($PackagePath)) -> $TargetDir" -ForegroundColor Cyan
-        $proc = Start-Process -FilePath "expand.exe" -ArgumentList @("`"$PackagePath`"", "-F:*", "`"$TargetDir`"") -Wait -NoNewWindow -PassThru
-        if ($proc.ExitCode -ne 0) {
-            throw "expand.exe failed on $PackagePath with exit code $($proc.ExitCode)"
-        }
-    }
-    elseif ($ext -eq ".exe") {
-        Write-Host "[Extract DUP] $([System.IO.Path]::GetFileName($PackagePath)) -> $TargetDir" -ForegroundColor Cyan
-        $proc = Start-Process -FilePath $PackagePath -ArgumentList @("/s", "/e=`"$TargetDir`"") -Wait -NoNewWindow -PassThru
-        if ($proc.ExitCode -notin @(0, 2)) {
-            Write-Warning "DUP extractor returned exit code $($proc.ExitCode) for $PackagePath; checking extracted INFs..."
-        }
+    $outFile = Join-Path $DestinationDir $PackageMeta.FileName
+    if ($Refresh -or (-not (Test-Path -LiteralPath $outFile))) {
+        Write-Host "[Download] $($PackageMeta.DellDriverId) -> $($PackageMeta.Url)" -ForegroundColor Green
+        Invoke-WebRequest -Uri $PackageMeta.Url -OutFile $outFile -UseBasicParsing
     }
     else {
-        throw "Unsupported package extension '$ext' for $PackagePath"
+        Write-Host "[Cache Hit] $($PackageMeta.DellDriverId) -> $outFile" -ForegroundColor DarkGreen
     }
 
-    Get-ChildItem -LiteralPath $TargetDir -Directory -Recurse -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name -match '^(x86|win32|i386|32bit)$' } |
-        ForEach-Object {
-            Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue
+    if (-not [string]::IsNullOrWhiteSpace($PackageMeta.ExpectedHash) -and -not [string]::IsNullOrWhiteSpace($PackageMeta.HashAlgorithm)) {
+        $actualHash = (Get-FileHash -LiteralPath $outFile -Algorithm $PackageMeta.HashAlgorithm).Hash
+        if ($actualHash -ne $PackageMeta.ExpectedHash.ToUpperInvariant()) {
+            Remove-Item -LiteralPath $outFile -Force -ErrorAction SilentlyContinue
+            throw "Hash mismatch for $($PackageMeta.FileName)! Expected ($($PackageMeta.HashAlgorithm)): $($PackageMeta.ExpectedHash), Actual: $actualHash"
         }
+        Write-Host "[Verified] $($PackageMeta.FileName) ($($PackageMeta.HashAlgorithm): $actualHash)" -ForegroundColor DarkGray
+    }
+
+    return $outFile
+}
+
+function Expand-DellDriverPayload {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$ArchivePath,
+
+        [Parameter(Mandatory = $true)]
+        [string]$ExtractTargetDir
+    )
+
+    if (Test-Path -LiteralPath $ExtractTargetDir) {
+        Remove-Item -LiteralPath $ExtractTargetDir -Recurse -Force
+    }
+    New-Item -ItemType Directory -Path $ExtractTargetDir -Force | Out-Null
+
+    $ext = [System.IO.Path]::GetExtension($ArchivePath).ToLowerInvariant()
+    Write-Host "[Extract] $([System.IO.Path]::GetFileName($ArchivePath)) -> $ExtractTargetDir" -ForegroundColor Cyan
+
+    switch ($ext) {
+        ".cab" {
+            $proc = Start-Process -FilePath "expand.exe" -ArgumentList @("-F:*", "`"$ArchivePath`"", "`"$ExtractTargetDir`"") -Wait -NoNewWindow -PassThru
+            if ($proc.ExitCode -ne 0) {
+                throw "expand.exe failed on $ArchivePath with exit code $($proc.ExitCode)"
+            }
+        }
+        ".exe" {
+            $proc = Start-Process -FilePath $ArchivePath -ArgumentList @("/s", "/e=`"$ExtractTargetDir`"") -Wait -NoNewWindow -PassThru
+            if ($proc.ExitCode -ne 0) {
+                $sevenZip = Get-Command 7z.exe -ErrorAction SilentlyContinue
+                if ($null -ne $sevenZip) {
+                    & $sevenZip.Source x "`"$ArchivePath`"" "-o`"$ExtractTargetDir`"" -y | Out-Null
+                }
+                else {
+                    throw "DUP extraction failed on $ArchivePath (ExitCode: $($proc.ExitCode)) and 7z.exe is unavailable."
+                }
+            }
+        }
+        ".zip" {
+            Expand-Archive -LiteralPath $ArchivePath -DestinationPath $ExtractTargetDir -Force
+        }
+        default {
+            throw "Unsupported driver archive extension: $ext"
+        }
+    }
+}
+
+function Remove-NonX64AndJunkFiles {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$RootPath
+    )
+
+    Get-ChildItem -LiteralPath $RootPath -Directory -Recurse | Where-Object {
+        $_.Name -match '^(x86|win32|i386|ia64|arm|arm64)$'
+    } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+
+    Get-ChildItem -LiteralPath $RootPath -File -Recurse | Where-Object {
+        $_.Extension -in @(".exe", ".msi", ".msp", ".chm", ".hlp", ".pdf", ".rtf", ".html", ".htm")
+    } | Remove-Item -Force -ErrorAction SilentlyContinue
 }
 
 function Get-InfMetadata {
-    [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)]
         [string]$InfPath
     )
 
-    $content = Get-Content -LiteralPath $InfPath -ErrorAction SilentlyContinue
-    if (-not $content) {
-        return $null
-    }
+    $lines = Get-Content -LiteralPath $InfPath -ErrorAction SilentlyContinue
+    if (-not $lines) { return $null }
 
-    $driverVerRaw = $null
+    $driverVerRaw = ""
     $driverDate   = [datetime]::MinValue
-    $driverVerObj = [version]"0.0.0.0"
-    $is64Bit      = $false
-    $hwIds        = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $driverVer    = [version]"0.0.0.0"
+    $provider     = ""
+    $class        = ""
+    $hwIds        = New-Object System.Collections.Generic.HashSet[string] ([System.StringComparer]::OrdinalIgnoreCase)
 
-    foreach ($line in $content) {
-        $trimmed = $line.Trim()
-        if ($trimmed.StartsWith(";") -or [string]::IsNullOrWhiteSpace($trimmed)) {
-            continue
-        }
+    foreach ($line in $lines) {
+        $trimmed = ($line -replace ';.*$', '').Trim()
+        if ([string]::IsNullOrWhiteSpace($trimmed)) { continue }
 
-        if (-not $driverVerRaw -and $trimmed -match '^\s*DriverVer\s*=\s*(.+)$') {
+        if ($trimmed -match '^(?i)DriverVer\s*=\s*(.+)$') {
             $driverVerRaw = $Matches[1].Trim()
             $parts = $driverVerRaw -split ','
             if ($parts.Count -ge 1) {
                 [datetime]::TryParse($parts[0].Trim(), [ref]$driverDate) | Out-Null
             }
             if ($parts.Count -ge 2) {
-                $verStr = ($parts[1].Trim() -split '\s+')[0]
-                [version]::TryParse($verStr, [ref]$driverVerObj) | Out-Null
+                $verClean = ($parts[1].Trim() -replace '[^0-9\.]', '')
+                [version]::TryParse($verClean, [ref]$driverVer) | Out-Null
             }
         }
-
-        if ($trimmed -match '\.(NTamd64|NTx86\.6\.|NT\.6\.)' -or $trimmed -match '\.NTamd64') {
-            $is64Bit = $true
+        elseif ($trimmed -match '^(?i)Class\s*=\s*(.+)$') {
+            $class = $Matches[1].Trim()
+        }
+        elseif ($trimmed -match '^(?i)Provider\s*=\s*(.+)$') {
+            $provider = $Matches[1].Trim().Trim('"')
         }
 
-        if ($trimmed -match '((?:PCI|USB|ACPI|HDAUDIO|HID|SWC|ROOT|BTHENUM)\\[A-Z0-9_&]+)') {
-            [void]$hwIds.Add($Matches[1].ToUpperInvariant())
+        $idMatches = [regex]::Matches($trimmed, '(?i)\b(PCI|USB|HDAUDIO|ACPI|HID|BTHENUM|SWD|SCSI|IDE)\\[A-Z0-9_&]+')
+        foreach ($m in $idMatches) {
+            [void]$hwIds.Add($m.Value.ToUpperInvariant())
         }
-    }
-
-    $hasExplicit32Only = ($content -join "`n") -match '\.NTx86' -and -not $is64Bit
-    if ($hasExplicit32Only) {
-        return $null
     }
 
     return [PSCustomObject]@{
-        InfPath       = $InfPath
-        InfDirectory  = [System.IO.Path]::GetDirectoryName($InfPath)
-        InfName       = [System.IO.Path]::GetFileName($InfPath)
-        DriverVerRaw  = $driverVerRaw
-        DriverDate    = $driverDate
-        DriverVersion = $driverVerObj
-        HardwareIds   = @($hwIds)
+        InfPath      = $InfPath
+        InfName      = [System.IO.Path]::GetFileName($InfPath)
+        InfDir       = [System.IO.Path]::GetDirectoryName($InfPath)
+        Class        = $class
+        Provider     = $provider
+        DriverVerRaw = $driverVerRaw
+        DriverDate   = $driverDate
+        DriverVer    = $driverVer
+        HardwareIds  = @($hwIds)
     }
 }
 
-function Copy-AddonPool {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory = $true)]
-        [string]$SourcePoolDir,
+# 1. Load CatalogPC.xml and resolve all configured driver packages
+$CatalogXml = Get-CatalogXmlDocument -CacheDir $CatalogCacheDir -Refresh:$ForceRefresh
+$ResolvedPackages = @()
 
-        [Parameter(Mandatory = $true)]
-        [string]$DestinationRoot,
-
-        [Parameter(Mandatory = $true)]
-        [string]$PoolLabel
-    )
-
-    if (-not (Test-Path -LiteralPath $SourcePoolDir)) {
-        return 0
-    }
-
-    $stagedCount = 0
-    $subDirs = Get-ChildItem -LiteralPath $SourcePoolDir -Directory -ErrorAction SilentlyContinue
-
-    $rootInfs = Get-ChildItem -LiteralPath $SourcePoolDir -Filter "*.inf" -File -ErrorAction SilentlyContinue
-    if ($rootInfs -and $rootInfs.Count -gt 0) {
-        $looseDest = Join-Path $DestinationRoot "_RootLoose"
-        New-Item -ItemType Directory -Path $looseDest -Force | Out-Null
-        Get-ChildItem -LiteralPath $SourcePoolDir -File | Copy-Item -Destination $looseDest -Force
-        $stagedCount += $rootInfs.Count
-    }
-
-    foreach ($sub in $subDirs) {
-        $manifestFile = Join-Path $sub.FullName "addon.json"
-        if (Test-Path -LiteralPath $manifestFile) {
-            $manifest = Get-Content -LiteralPath $manifestFile -Raw -Encoding UTF8 | ConvertFrom-Json
-            if ($null -ne $manifest.PSObject.Properties["enabled"] -and (-not [bool]$manifest.enabled)) {
-                Write-Host "[$PoolLabel] Skipping disabled add-on: $($sub.Name)" -ForegroundColor DarkGray
-                continue
-            }
-        }
-
-        $subInfs = Get-ChildItem -LiteralPath $sub.FullName -Filter "*.inf" -File -Recurse -ErrorAction SilentlyContinue
-        if ($subInfs -and $subInfs.Count -gt 0) {
-            Write-Host "[$PoolLabel] Staging '$($sub.Name)' ($($subInfs.Count) INF(s)) ..." -ForegroundColor Cyan
-            $targetSub = Join-Path $DestinationRoot $sub.Name
-            Copy-Item -LiteralPath $sub.FullName -Destination $targetSub -Recurse -Force
-            $stagedCount += $subInfs.Count
-        }
-    }
-
-    return $stagedCount
+if ($null -ne $ModelConfig.PSObject.Properties["baselineCab"] -and $null -ne $ModelConfig.baselineCab) {
+    $cab = $ModelConfig.baselineCab
+    $meta = Resolve-DellDriverUrl -CatalogXml $CatalogXml -DellDriverId $cab.dellDriverId -FallbackRelativePath $cab.fallbackRelativePath
+    $meta | Add-Member -NotePropertyName "Role" -NotePropertyValue "BaselineCAB"
+    $meta | Add-Member -NotePropertyName "TargetOs" -NotePropertyValue $cab.targetOs
+    $meta | Add-Member -NotePropertyName "PinHardwareIds" -NotePropertyValue @()
+    $ResolvedPackages += $meta
 }
 
-$allDriverIds = @()
-if ($ModelConfig.cabPacks) {
-    $allDriverIds += @($ModelConfig.cabPacks | ForEach-Object { $_.dellDriverId })
-}
-if ($ModelConfig.dupPackages) {
-    $allDriverIds += @($ModelConfig.dupPackages | ForEach-Object { $_.dellDriverId })
-}
-
-$catalogXmlPath = Get-DellCatalogXml -CatalogDir $SharedCatalogDir -CabUrl $CatalogCabUrl -Refresh:$ForceRefresh
-$catalogIndex   = Build-CatalogIndex -XmlPath $catalogXmlPath -TargetReleaseIds $allDriverIds
-
-$orderedPackages = @()
-if ($ModelConfig.cabPacks) {
-    foreach ($cab in $ModelConfig.cabPacks) {
-        $fb = if ($null -ne $cab.PSObject.Properties["fallbackUrl"]) { $cab.fallbackUrl } else { $null }
-        $orderedPackages += [PSCustomObject]@{
-            Kind         = "CAB"
-            DellDriverId = $cab.dellDriverId
-            Description  = $cab.description
-            FallbackUrl  = $fb
-            Priority     = 10
-        }
-    }
-}
-if ($ModelConfig.dupPackages) {
+if ($null -ne $ModelConfig.PSObject.Properties["dupPackages"] -and $null -ne $ModelConfig.dupPackages) {
     foreach ($dup in $ModelConfig.dupPackages) {
-        $fb = if ($null -ne $dup.PSObject.Properties["fallbackUrl"]) { $dup.fallbackUrl } else { $null }
-        $orderedPackages += [PSCustomObject]@{
-            Kind         = "DUP"
-            DellDriverId = $dup.dellDriverId
-            Description  = $dup.description
-            FallbackUrl  = $fb
-            Priority     = 20
-        }
+        $fallback = if ($null -ne $dup.PSObject.Properties["fallbackRelativePath"]) { $dup.fallbackRelativePath } else { "" }
+        $pins     = if ($null -ne $dup.PSObject.Properties["pinHardwareIds"]) { @($dup.pinHardwareIds) } else { @() }
+        $meta = Resolve-DellDriverUrl -CatalogXml $CatalogXml -DellDriverId $dup.dellDriverId -FallbackRelativePath $fallback
+        $meta | Add-Member -NotePropertyName "Role" -NotePropertyValue "DUP"
+        $meta | Add-Member -NotePropertyName "TargetOs" -NotePropertyValue $dup.targetOs
+        $meta | Add-Member -NotePropertyName "PinHardwareIds" -NotePropertyValue $pins
+        $ResolvedPackages += $meta
     }
 }
 
-foreach ($pkg in $orderedPackages) {
-    $resolved = Resolve-DellDriverUrl -DellDriverId $pkg.DellDriverId -CatalogIndex $catalogIndex -FallbackUrl $pkg.FallbackUrl
-    $downloadedFile = Invoke-PackageDownload -ResolvedEntry $resolved -DestinationDir $DownloadsDir -Refresh:$ForceRefresh
-
-    $pkgExtractDir = Join-Path $ExtractedDir "$($pkg.Kind)_$($pkg.DellDriverId)"
-    $markerFile = Join-Path $pkgExtractDir ".extracted.ok"
-
-    if ($ForceRefresh -or (-not (Test-Path -LiteralPath $markerFile))) {
-        Expand-DellDriverPackage -PackagePath $downloadedFile -TargetDir $pkgExtractDir
-        Set-Content -LiteralPath $markerFile -Value (Get-Date -Format "o") -Encoding UTF8
-    }
-    else {
-        Write-Host "[Extract Cached] $($pkg.Kind)_$($pkg.DellDriverId)" -ForegroundColor Green
-    }
+# 2. Download & verify all packages
+$DownloadedItems = @()
+foreach ($pkg in $ResolvedPackages) {
+    $localFile = Invoke-VerifiedDownload -PackageMeta $pkg -DestinationDir $DownloadsDir -Refresh:$ForceRefresh
+    $pkg | Add-Member -NotePropertyName "LocalPath" -NotePropertyValue $localFile
+    $DownloadedItems += $pkg
 }
 
 if ($DownloadOnly) {
-    Write-Host "=== -DownloadOnly specified; skipping DISM_Ready staging. ===" -ForegroundColor Yellow
+    Write-Host "=== -DownloadOnly completed for $DellModel ($($DownloadedItems.Count) package(s)) ===" -ForegroundColor Yellow
     exit 0
 }
 
-Write-Host "[Stage] Deduplicating x64 INF packages into $DismReadyDir ..." -ForegroundColor Cyan
-
-if (Test-Path -LiteralPath $DismReadyDir) {
-    Remove-Item -LiteralPath $DismReadyDir -Recurse -Force
-}
-if (Test-Path -LiteralPath $SupersededDir) {
-    Remove-Item -LiteralPath $SupersededDir -Recurse -Force
-}
-New-Item -ItemType Directory -Path $DismReadyDir -Force | Out-Null
-New-Item -ItemType Directory -Path $SupersededDir -Force | Out-Null
-
-$allInfs = Get-ChildItem -LiteralPath $ExtractedDir -Filter "*.inf" -File -Recurse
-$parsedInfs = @()
-
-foreach ($inf in $allInfs) {
-    $meta = Get-InfMetadata -InfPath $inf.FullName
-    if ($meta) {
-        $sourceWeight = if ($inf.FullName -match '\\DUP_') { 2 } else { 1 }
-        $meta | Add-Member -NotePropertyName "SourceWeight" -NotePropertyValue $sourceWeight
-        $parsedInfs += $meta
+# 3. Extract packages and prune 32-bit / non-driver files
+$ExtractedPackageDirs = @()
+foreach ($item in $DownloadedItems) {
+    $subDir = Join-Path $ExtractedDir "$($item.DellDriverId)_$($item.Role)"
+    Expand-DellDriverPayload -ArchivePath $item.LocalPath -ExtractTargetDir $subDir
+    Remove-NonX64AndJunkFiles -RootPath $subDir
+    $ExtractedPackageDirs += [PSCustomObject]@{
+        Package = $item
+        RootDir = $subDir
     }
 }
 
-$winnersByHwId = @{}
-$winningDirs   = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-
-foreach ($item in $parsedInfs) {
-    if ($item.HardwareIds.Count -eq 0) {
-        [void]$winningDirs.Add($item.InfDirectory)
-        continue
+# 4. Scan all extracted INFs and deduplicate by PnP Hardware ID (newest DriverVer wins)
+$AllInfRecords = @()
+foreach ($entry in $ExtractedPackageDirs) {
+    $infFiles = Get-ChildItem -LiteralPath $entry.RootDir -Filter "*.inf" -File -Recurse
+    foreach ($inf in $infFiles) {
+        $parsed = Get-InfMetadata -InfPath $inf.FullName
+        if ($null -ne $parsed) {
+            $parsed | Add-Member -NotePropertyName "SourcePackageId" -NotePropertyValue $entry.Package.DellDriverId
+            $parsed | Add-Member -NotePropertyName "SourceRole" -NotePropertyValue $entry.Package.Role
+            $AllInfRecords += $parsed
+        }
     }
+}
 
-    foreach ($hwId in $item.HardwareIds) {
-        if (-not $winnersByHwId.ContainsKey($hwId)) {
-            $winnersByHwId[$hwId] = $item
+$BestByHwId = @{}
+foreach ($rec in $AllInfRecords) {
+    foreach ($hid in $rec.HardwareIds) {
+        if (-not $BestByHwId.ContainsKey($hid)) {
+            $BestByHwId[$hid] = $rec
         }
         else {
-            $current = $winnersByHwId[$hwId]
-            $isNewer = ($item.DriverVersion -gt $current.DriverVersion) -or
-                       (($item.DriverVersion -eq $current.DriverVersion) -and ($item.DriverDate -gt $current.DriverDate)) -or
-                       (($item.DriverVersion -eq $current.DriverVersion) -and ($item.DriverDate -eq $current.DriverDate) -and ($item.SourceWeight -gt $current.SourceWeight))
-
+            $existing = $BestByHwId[$hid]
+            $isNewer = ($rec.DriverVer -gt $existing.DriverVer) -or (($rec.DriverVer -eq $existing.DriverVer) -and ($rec.DriverDate -gt $existing.DriverDate))
             if ($isNewer) {
-                $winnersByHwId[$hwId] = $item
+                $BestByHwId[$hid] = $rec
             }
         }
     }
 }
 
-foreach ($winner in $winnersByHwId.Values) {
-    [void]$winningDirs.Add($winner.InfDirectory)
+$WinningInfDirs = New-Object System.Collections.Generic.HashSet[string] ([System.StringComparer]::OrdinalIgnoreCase)
+foreach ($winner in $BestByHwId.Values) {
+    [void]$WinningInfDirs.Add($winner.InfDir)
 }
 
-$allInfDirs = $parsedInfs | Select-Object -ExpandProperty InfDirectory -Unique
-$indexCounter = 0
+# 5. Rebuild DISM_Ready and Superseded_Old cleanly
+foreach ($cleanDir in @($DismReadyDir, $SupersededDir)) {
+    Get-ChildItem -LiteralPath $cleanDir -Force | Remove-Item -Recurse -Force
+}
 
-foreach ($dir in $allInfDirs) {
-    $indexCounter++
-    $leafName = "{0:D3}_{1}" -f $indexCounter, (Split-Path -Leaf $dir)
-    if ($winningDirs.Contains($dir)) {
-        $dest = Join-Path $DismReadyDir $leafName
-        Copy-Item -LiteralPath $dir -Destination $dest -Recurse -Force
+$InventoryRows = @()
+$idx = 0
+foreach ($rec in $AllInfRecords) {
+    $idx++
+    $isWinner = $WinningInfDirs.Contains($rec.InfDir)
+    $status = if ($isWinner) { "DISM_Ready" } else { "Superseded_Old" }
+    $destBase = if ($isWinner) { $DismReadyDir } else { $SupersededDir }
+    $folderLeaf = "{0:D3}_{1}_{2}" -f $idx, $rec.SourcePackageId, [System.IO.Path]::GetFileNameWithoutExtension($rec.InfName)
+    $destDir = Join-Path $destBase $folderLeaf
+
+    if (-not (Test-Path -LiteralPath $destDir)) {
+        Copy-Item -LiteralPath $rec.InfDir -Destination $destDir -Recurse -Force
     }
-    else {
-        $dest = Join-Path $SupersededDir $leafName
-        Copy-Item -LiteralPath $dir -Destination $dest -Recurse -Force
+
+    $InventoryRows += [PSCustomObject]@{
+        DellModel       = $DellModel
+        Status          = $status
+        SourcePackageId = $rec.SourcePackageId
+        SourceRole      = $rec.SourceRole
+        Class           = $rec.Class
+        Provider        = $rec.Provider
+        InfName         = $rec.InfName
+        DriverVer       = $rec.DriverVerRaw
+        HardwareIds     = ($rec.HardwareIds -join ";")
+        StagedPath      = $destDir
     }
 }
 
-$addonEnabled = $true
-$includeShared = $true
-
-if ($null -ne $ModelConfig.PSObject.Properties["addonSupport"] -and $null -ne $ModelConfig.addonSupport) {
-    if ($null -ne $ModelConfig.addonSupport.PSObject.Properties["enabled"]) {
-        $addonEnabled = [bool]$ModelConfig.addonSupport.enabled
-    }
-    if ($null -ne $ModelConfig.addonSupport.PSObject.Properties["includeSharedAddons"]) {
-        $includeShared = [bool]$ModelConfig.addonSupport.includeSharedAddons
-    }
+# 6. Merge shared add-ons (_SharedAddons) and model-scoped add-ons (DriverCache\<DellModel>\Addon)
+$AddonSources = @()
+if ([bool]$ModelConfig.includeSharedAddons -and (Test-Path -LiteralPath $SharedAddonsDir)) {
+    $AddonSources += [PSCustomObject]@{ Scope = "SharedAddon"; Path = $SharedAddonsDir; Prefix = "990_SharedAddons" }
+}
+if (Test-Path -LiteralPath $AddonStagingDir) {
+    $AddonSources += [PSCustomObject]@{ Scope = "ModelAddon"; Path = $AddonStagingDir; Prefix = "999_ModelAddon" }
 }
 
-if ($addonEnabled) {
-    if ($includeShared) {
-        $sharedDest = Join-Path $DismReadyDir "990_SharedAddons"
-        New-Item -ItemType Directory -Path $sharedDest -Force | Out-Null
-        $sharedStaged = Copy-AddonPool -SourcePoolDir $SharedAddonsDir -DestinationRoot $sharedDest -PoolLabel "SharedAddon"
-        if ($sharedStaged -eq 0) {
-            Remove-Item -LiteralPath $sharedDest -Force -ErrorAction SilentlyContinue
+foreach ($addonSrc in $AddonSources) {
+    $addonInfs = Get-ChildItem -LiteralPath $addonSrc.Path -Filter "*.inf" -File -Recurse -ErrorAction SilentlyContinue
+    if ($addonInfs -and $addonInfs.Count -gt 0) {
+        $addonDest = Join-Path $DismReadyDir $addonSrc.Prefix
+        New-Item -ItemType Directory -Path $addonDest -Force | Out-Null
+
+        foreach ($addonFolder in (Get-ChildItem -LiteralPath $addonSrc.Path -Directory)) {
+            $manifestFile = Join-Path $addonFolder.FullName "addon.json"
+            $enabled = $true
+            if (Test-Path -LiteralPath $manifestFile) {
+                $m = Get-Content -LiteralPath $manifestFile -Raw | ConvertFrom-Json
+                if ($null -ne $m.PSObject.Properties["enabled"]) {
+                    $enabled = [bool]$m.enabled
+                }
+            }
+            if ($enabled) {
+                Copy-Item -LiteralPath $addonFolder.FullName -Destination (Join-Path $addonDest $addonFolder.Name) -Recurse -Force
+            }
+        }
+
+        foreach ($ainf in (Get-ChildItem -LiteralPath $addonDest -Filter "*.inf" -File -Recurse)) {
+            $ap = Get-InfMetadata -InfPath $ainf.FullName
+            $InventoryRows += [PSCustomObject]@{
+                DellModel       = $DellModel
+                Status          = "DISM_Ready"
+                SourcePackageId = $addonSrc.Scope
+                SourceRole      = $addonSrc.Scope
+                Class           = if ($ap) { $ap.Class } else { "" }
+                Provider        = if ($ap) { $ap.Provider } else { "" }
+                InfName         = $ainf.Name
+                DriverVer       = if ($ap) { $ap.DriverVerRaw } else { "" }
+                HardwareIds     = if ($ap) { ($ap.HardwareIds -join ";") } else { "" }
+                StagedPath      = $ainf.DirectoryName
+            }
         }
     }
-
-    $modelAddonDest = Join-Path $DismReadyDir "999_ModelAddon"
-    New-Item -ItemType Directory -Path $modelAddonDest -Force | Out-Null
-    $modelStaged = Copy-AddonPool -SourcePoolDir $AddonDir -DestinationRoot $modelAddonDest -PoolLabel "ModelAddon"
-    if ($modelStaged -eq 0) {
-        Remove-Item -LiteralPath $modelAddonDest -Force -ErrorAction SilentlyContinue
-        Write-Host "[ModelAddon] No active add-ons in $AddonDir (directory ready)." -ForegroundColor DarkGray
-    }
 }
 
-$manifestPath = Join-Path $ModelCacheDir "driver_inventory.csv"
-$stagedInfs = Get-ChildItem -LiteralPath $DismReadyDir -Filter "*.inf" -File -Recurse
-$inventoryRows = foreach ($sInf in $stagedInfs) {
-    $m = Get-InfMetadata -InfPath $sInf.FullName
-    if ($m) {
-        [PSCustomObject]@{
-            InfName      = $m.InfName
-            DriverVer    = $m.DriverVerRaw
-            RelativePath = $sInf.FullName.Substring($DismReadyDir.Length).TrimStart('\')
-            HardwareIds  = ($m.HardwareIds -join ';')
-        }
-    }
-}
-$inventoryRows | Export-Csv -LiteralPath $manifestPath -NoTypeInformation -Encoding UTF8
-
-Write-Host "=== Completed! Staged $($stagedInfs.Count) INF packages in $DismReadyDir ===" -ForegroundColor Green
+$InventoryRows | Export-Csv -LiteralPath $InventoryCsvPath -NoTypeInformation -Encoding UTF8
+Write-Host "=== Completed Sync for $DellModel | DISM_Ready INFs: $(($InventoryRows | Where-Object { $_.Status -eq 'DISM_Ready' }).Count) | Manifest: $InventoryCsvPath ===" -ForegroundColor Green
