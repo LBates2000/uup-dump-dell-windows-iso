@@ -85,7 +85,6 @@ on:
         type: boolean
 
 env:
-env:
   WORKFLOW_VERSION: '2026.12.24.9'
   TARGET_MODEL: ${{ github.event.inputs.dell_model }}
   DRIVER_SCOPE: ${{ github.event.inputs.driver_scope }}
@@ -157,7 +156,7 @@ jobs:
               Write-Host "Added ADK Oscdimg to PATH: $adkDir"
             }
           }
-            
+
       - name: Pre-Flight Validate Dell Driver Manifest (${{ github.event.inputs.dell_model }})
         if: ${{ github.event.inputs.driver_scope != 'none' }}
         shell: pwsh
