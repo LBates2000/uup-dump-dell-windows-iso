@@ -1,7 +1,7 @@
 # ==============================================================================
 # File: .github/workflows/build.yml
-# Version: 2026.12.24.8
-# Updated: 2026-12-24
+# Version: 2026.12.24.9
+# Updated: 2026-12-25
 # ==============================================================================
 name: Build Windows 11 ISO with Dell Drivers
 
@@ -85,7 +85,8 @@ on:
         type: boolean
 
 env:
-  WORKFLOW_VERSION: '2026.12.24.8'
+env:
+  WORKFLOW_VERSION: '2026.12.24.9'
   TARGET_MODEL: ${{ github.event.inputs.dell_model }}
   DRIVER_SCOPE: ${{ github.event.inputs.driver_scope }}
   WIN_BUILD_INPUT: ${{ github.event.inputs.windows_build }}
@@ -156,6 +157,20 @@ jobs:
               Write-Host "Added ADK Oscdimg to PATH: $adkDir"
             }
           }
+            
+      - name: Pre-Flight Validate Dell Driver Manifest (${{ github.event.inputs.dell_model }})
+        if: ${{ github.event.inputs.driver_scope != 'none' }}
+        shell: pwsh
+        run: |
+          $valArgs = @{
+            DellModel    = "$env:TARGET_MODEL"
+            RepoRoot     = "$env:GITHUB_WORKSPACE"
+            ValidateOnly = $true
+          }
+          if ("${{ github.event.inputs.force_refresh_drivers }}" -eq "true") {
+            $valArgs["ForceRefresh"] = $true
+          }
+          & ".\Scripts\Sync-DellModelDrivers.ps1" @valArgs
 
       - name: Resolve Latest Windows 11 Retail Build via UUP dump API
         shell: pwsh
