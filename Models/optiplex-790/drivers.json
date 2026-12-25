@@ -3,7 +3,7 @@
   "displayName": "Dell OptiPlex 790 (MT / DT / SFF / USFF)",
   "systemId": "04AD",
   "dellWindows11Support": false,
-  "windows11Notes": "Not supported by Dell for Windows 11 (2nd Gen Intel Core). Uses Win7 A09 CAB (GTMXV) + Win8/8.1 x64 DUPs + Win10 RST DUP + companion Win7 OEM INFs (AMT7 SOL, Q65 Chipset, Realtek ALC269) with pinned MEI/HECI driver (MPGY4).",
+  "windows11Notes": "Not supported by Dell for Windows 11 (2nd Gen Intel Core). Uses Win7 A09 CAB (GTMXV) + Win8/8.1 x64 DUPs + companion Win7 OEM INFs with pinned MEI/AMT7 driver (MPGY4).",
   "catalogId": "35da9f56-3f31-4b6e-9cd7-7b89c3cfacdc",
   "cabPacks": [
     {
@@ -25,17 +25,7 @@
       "arch": "x64",
       "pinHardwareIds": [
         "PCI\\VEN_8086&DEV_1C3A",
-        "PCI\\VEN_8086&DEV_1C3A&SUBSYS_04AD1028"
-      ],
-      "required": true
-    },
-    {
-      "dellDriverId": "TJ4TV",
-      "description": "Intel Unified AMT 7 Management Interface / SOL Driver (Windows 7 x64)",
-      "fallbackRelativePath": "chipset/DRVR_WIN_R298379.EXE",
-      "os": "Win7",
-      "arch": "x64",
-      "pinHardwareIds": [
+        "PCI\\VEN_8086&DEV_1C3A&SUBSYS_04AD1028",
         "PCI\\VEN_8086&DEV_1C3D",
         "PCI\\VEN_8086&DEV_1C3D&SUBSYS_04AD1028"
       ],
@@ -80,14 +70,6 @@
       "os": "Win8.1",
       "arch": "x64",
       "required": true
-    },
-    {
-      "dellDriverId": "3H23X",
-      "description": "Intel Rapid Storage Technology Driver (Windows 10 x64)",
-      "fallbackRelativePath": "FOLDER79680M/1/SATA_DRVR_WIN_R291722.EXE",
-      "os": "Win10",
-      "arch": "x64",
-      "required": true
     }
   ],
   "addonSupport": {
@@ -101,3 +83,4 @@
     "notes": "Place model-specific add-ons in DriverCache\\optiplex-790\\Addon\\ and fleet-wide add-ons in DriverCache\\_SharedAddons\\"
   }
 }
+git

@@ -5,7 +5,7 @@
 
 .NOTES
     File: Scripts\Sync-DellModelDrivers.ps1
-    Version: 2026.12.24.15
+    Version: 2026.12.24.16
     Updated: 2026-12-24
 #>
 
@@ -32,7 +32,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$ScriptVersion = "2026.12.24.15"
+$ScriptVersion = "2026.12.24.16"
 Write-Host "==================================================================" -ForegroundColor Cyan
 Write-Host " Script File Version : Scripts\Sync-DellModelDrivers.ps1 v$ScriptVersion" -ForegroundColor Cyan
 Write-Host "==================================================================" -ForegroundColor Cyan
@@ -260,6 +260,18 @@ function Expand-DellDriverPayload {
                 $proc = Start-Process -FilePath $ArchivePath -ArgumentList @("/s", "/e=`"$ExtractTargetDir`"") -Wait -NoNewWindow -PassThru
                 if ($proc.ExitCode -ne 0) {
                     throw "DUP extraction failed on $ArchivePath (ExitCode: $($proc.ExitCode))"
+                }
+            }
+
+            # If no .inf files are visible yet, unpack any nested .exe / .msi / .cab / .zip archives before junk cleanup
+            $infCount = (Get-ChildItem -LiteralPath $ExtractTargetDir -Filter "*.inf" -File -Recurse -ErrorAction SilentlyContinue | Measure-Object).Count
+            if ($infCount -eq 0 -and $null -ne $sevenZipExe) {
+                $nestedArchives = Get-ChildItem -LiteralPath $ExtractTargetDir -File -Recurse | Where-Object {
+                    $_.Extension -in @(".exe", ".msi", ".cab", ".zip") -and $_.Name -notmatch '^(data1|data2)\.cab$'
+                }
+                foreach ($nested in $nestedArchives) {
+                    $nestedOut = Join-Path $nested.DirectoryName ("_unpacked_" + [System.IO.Path]::GetFileNameWithoutExtension($nested.Name))
+                    & $sevenZipExe x $nested.FullName "-o$nestedOut" -y | Out-Null
                 }
             }
         }
@@ -578,6 +590,7 @@ foreach ($addonSrc in $AddonSources) {
 
 $InventoryRows | Export-Csv -LiteralPath $InventoryCsvPath -Encoding UTF8
 Write-Host "=== Completed Sync for $DellModel | DISM_Ready INFs: $(($InventoryRows | Where-Object { $_.Status -eq 'DISM_Ready' }).Count) | Manifest: $InventoryCsvPath ===" -ForegroundColor Green
+
 
 
 
