@@ -3,28 +3,40 @@
     "Name": "Intel_HD_Graphics_2000_3000_9.17.10.4459",
     "FileName": "intel_hd_9.17.10.4459_x64.cab",
     "CatalogId": "35da9f56-3f31-4b6e-9cd7-7b89c3cfacdc",
+    "DellDriverId": "",
     "DirectUrl": "",
-    "Notes": "Microsoft Update Catalog WDDM 1.2 x64 driver for Sandy Bridge PCI\\VEN_8086&DEV_0102/0112/0122"
+    "Notes": "Final WDDM 1.2 x64 driver (9.17.10.4459) for Sandy Bridge PCI\\VEN_8086&DEV_0102/0112/0122"
   },
   {
-    "Name": "Dell_OptiPlex_790_Win7_x64_Enterprise_CAB",
-    "FileName": "790-win7-A06-H11C5.CAB",
+    "Name": "Intel_MEI_Win8x64",
+    "FileName": "intel_mei_win8x64.exe",
     "CatalogId": "",
-    "DirectUrl": "https://downloads.dell.com/FOLDER01528379M/1/790-win7-A06-H11C5.CAB",
-    "Notes": "Dell Enterprise CAB containing legacy Intel MEI (heci.inf), Q65 Chipset, Intel 82579LM, and Realtek ALC269"
+    "DellDriverId": "M0X71",
+    "DirectUrl": "",
+    "Notes": "Dell Windows 8 x64 Intel Management Engine Interface driver (heci.inf) for PCI\\VEN_8086&DEV_1C3A"
   },
   {
-    "Name": "Intel_MEI_Legacy_Dell_DUP",
-    "FileName": "Chipset_Driver_7733V_WN32_9.5.24.1790_A01.EXE",
+    "Name": "Realtek_ALC269_HD_Audio_Win8x64",
+    "FileName": "realtek_alc269_win8x64.exe",
     "CatalogId": "",
-    "DirectUrl": "https://downloads.dell.com/FOLDER01937658M/1/Chipset_Driver_7733V_WN32_9.5.24.1790_A01.EXE",
-    "Notes": "Legacy Intel Management Engine Interface driver for PCI\\VEN_8086&DEV_1C3A"
+    "DellDriverId": "594D4",
+    "DirectUrl": "",
+    "Notes": "Dell Windows 8 x64 Realtek ALC269 High Definition Audio driver for HDAUDIO\\FUNC_01&VEN_10EC&DEV_0269"
   },
   {
-    "Name": "Intel_82579LM_Gigabit_12.13.17.4",
-    "FileName": "Network_Driver_F91P0_WN32_12.13.17.4_A00.EXE",
+    "Name": "Intel_82579LM_Gigabit_LAN_Win8x64",
+    "FileName": "intel_82579lm_win8x64.exe",
     "CatalogId": "",
-    "DirectUrl": "https://downloads.dell.com/FOLDER03266779M/1/Network_Driver_F91P0_WN32_12.13.17.4_A00.EXE",
-    "Notes": "Dell Intel 82579LM Gigabit Ethernet driver (PCI\\VEN_8086&DEV_1502)"
+    "DellDriverId": "9G5Y4",
+    "DirectUrl": "",
+    "Notes": "Dell Windows 8 x64 Intel 82579LM Gigabit Network Connection driver for PCI\\VEN_8086&DEV_1502"
+  },
+  {
+    "Name": "Intel_Q65_Chipset_INF_Win8x64",
+    "FileName": "intel_q65_chipset_win8x64.exe",
+    "CatalogId": "",
+    "DellDriverId": "W18H5",
+    "DirectUrl": "",
+    "Notes": "Dell Windows 8 x64 Intel 6 Series / Q65 Express Chipset Device Software for PCI\\VEN_8086&DEV_1C4C"
   }
 ]

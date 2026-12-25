@@ -12,16 +12,16 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-$repoRoot         = $PWD.Path
-$cacheRoot        = Join-Path $repoRoot "DriverCache"
-$modelCacheDir    = Join-Path $cacheRoot $Model
-$addonCacheDir    = Join-Path $cacheRoot "Addon"
-$hashesFile       = Join-Path $cacheRoot "driver_hashes.json"
+$repoRoot = $PWD.Path
+$cacheRoot = Join-Path $repoRoot "DriverCache"
+$modelCacheDir = Join-Path $cacheRoot $Model
+$addonCacheDir = Join-Path $cacheRoot "Addon"
+$hashesFile = Join-Path $cacheRoot "driver_hashes.json"
 
-$driversRoot      = Join-Path $repoRoot "Drivers"
-$dismReadyDir     = Join-Path $driversRoot "DISM_Ready"
+$driversRoot = Join-Path $repoRoot "Drivers"
+$dismReadyDir = Join-Path $driversRoot "DISM_Ready"
 $setupCompleteDir = Join-Path $driversRoot "SetupComplete"
-$tempDownloadDir  = Join-Path $driversRoot "TempDownloads"
+$tempDownloadDir = Join-Path $driversRoot "TempDownloads"
 
 foreach ($dir in @($cacheRoot, $modelCacheDir, $addonCacheDir, $dismReadyDir, $setupCompleteDir, $tempDownloadDir)) {
     if (-not (Test-Path $dir)) {
@@ -40,7 +40,8 @@ if (Test-Path $hashesFile) {
                 $hashManifest[$prop.Name] = $prop.Value
             }
         }
-    } catch {
+    }
+    catch {
         Write-Warning "[CACHE] Could not parse existing driver_hashes.json; starting fresh."
     }
 }
@@ -66,8 +67,8 @@ function Resolve-MicrosoftCatalogUrl {
 
     $catalogHost = "www.catalog.update" + "." + "microsoft.com"
     $catalogBase = "https://$catalogHost/DownloadDialog.aspx"
-    $updateJson  = '[{"size":0,"languages":"","uidInfo":"' + $CatalogId + '","updateID":"' + $CatalogId + '"}]'
-    $postBody    = "updateIDs=$([uri]::EscapeDataString($updateJson))"
+    $updateJson = '[{"size":0,"languages":"","uidInfo":"' + $CatalogId + '","updateID":"' + $CatalogId + '"}]'
+    $postBody = "updateIDs=$([uri]::EscapeDataString($updateJson))"
 
     $response = Invoke-WebRequest -Uri $catalogBase -Method Post -Body $postBody -ContentType "application/x-www-form-urlencoded" -UseBasicParsing
     $match = [regex]::Match($response.Content, "downloadInformation\[0\]\.files\[0\]\.url\s*=\s*'([^']+)'")
@@ -75,6 +76,33 @@ function Resolve-MicrosoftCatalogUrl {
         return $match.Groups[1].Value
     }
     throw "Unable to extract download URL from Microsoft Update Catalog for ID: $CatalogId"
+}
+
+function Resolve-DellDriverUrl {
+    param([string]$DriverId)
+
+    $dellCdnHost = "downloads" + "." + "dell.com"
+    $catalogUrl  = "https://$dellCdnHost/catalog/CatalogPC.cab"
+    $cabPath     = Join-Path $tempDownloadDir "CatalogPC.cab"
+    $xmlPath     = Join-Path $tempDownloadDir "CatalogPC.xml"
+
+    if (-not (Test-Path $xmlPath)) {
+        Write-Host "[DELL-CATALOG] Downloading CatalogPC.cab..."
+        Invoke-WebRequest -Uri $catalogUrl -OutFile $cabPath -UseBasicParsing -UserAgent "Mozilla/5.0"
+        & expand.exe "$cabPath" "$xmlPath" | Out-Null
+    }
+
+    [xml]$doc = Get-Content -Path $xmlPath -Raw
+    $pkg = $doc.Manifest.SoftwareComponent | Where-Object {
+        $_.releaseID -ieq $DriverId -or $_.path -imatch "(^|[/_-])$DriverId([/_.-]|$)"
+    } | Sort-Object { [datetime]$_.releaseDate } -Descending | Select-Object -First 1
+
+    if ($pkg -and $pkg.path) {
+        $relPath = $pkg.path.TrimStart("/")
+        return "https://$dellCdnHost/$relPath"
+    }
+
+    throw "DellDriverId '$DriverId' not found in CatalogPC.xml"
 }
 
 function Expand-DriverPackage {
@@ -91,14 +119,16 @@ function Expand-DriverPackage {
     $ext = [System.IO.Path]::GetExtension($ArchivePath).ToLowerInvariant()
     if ($ext -eq ".cab") {
         & expand.exe "$ArchivePath" -F:* "$DestinationDir" | Out-Null
-    } elseif ($ext -eq ".exe") {
+    }
+    elseif ($ext -eq ".exe") {
         # Try Dell DUP silent extract first, fallback to 7-Zip
         $proc = Start-Process -FilePath $ArchivePath -ArgumentList "/s /e=`"$DestinationDir`"" -Wait -PassThru -ErrorAction SilentlyContinue
         $hasInf = Get-ChildItem -Path $DestinationDir -Recurse -Filter "*.inf" -ErrorAction SilentlyContinue
         if (-not $hasInf) {
             & $sevenZip x "$ArchivePath" "-o$DestinationDir" -y | Out-Null
         }
-    } else {
+    }
+    else {
         & $sevenZip x "$ArchivePath" "-o$DestinationDir" -y | Out-Null
     }
 
@@ -123,13 +153,6 @@ function Expand-DriverPackage {
 function Sync-ManifestDriver {
     param([pscustomobject]$Entry)
 
-    $name        = $Entry.Name
-    $fileName    = $Entry.FileName
-    $cachedPath  = Join-Path $modelCacheDir $fileName
-    $tempFile    = Join-Path $tempDownloadDir $fileName
-    $cacheKey    = "$Model/$fileName"
-
-    $downloadUrl = $null
     if ($Entry.PSObject.Properties["DirectUrl"] -and $Entry.DirectUrl) {
         $downloadUrl = $Entry.DirectUrl
     } elseif ($Entry.PSObject.Properties["CatalogId"] -and $Entry.CatalogId) {
@@ -138,55 +161,80 @@ function Sync-ManifestDriver {
         } catch {
             Write-Warning "[CATALOG-WARN] Could not resolve CatalogId $($Entry.CatalogId) for ${name}: $_"
         }
+    } elseif ($Entry.PSObject.Properties["DellDriverId"] -and $Entry.DellDriverId) {
+        try {
+            $downloadUrl = Resolve-DellDriverUrl -DriverId $Entry.DellDriverId
+            Write-Host "[DELL-CATALOG] Resolved $($Entry.DellDriverId) -> $downloadUrl"
+        } catch {
+            Write-Warning "[DELL-CATALOG-WARN] Could not resolve DellDriverId $($Entry.DellDriverId) for ${name}: $_"
+        }
+    }
+
+    $name = $Entry.Name
+    $fileName = $Entry.FileName
+    $cachedPath = Join-Path $modelCacheDir $fileName
+    $tempFile = Join-Path $tempDownloadDir $fileName
+    $cacheKey = "$Model/$fileName"
+
+    $downloadUrl = $null
+    if ($Entry.PSObject.Properties["DirectUrl"] -and $Entry.DirectUrl) {
+        $downloadUrl = $Entry.DirectUrl
+    }
+    elseif ($Entry.PSObject.Properties["CatalogId"] -and $Entry.CatalogId) {
+        try {
+            $downloadUrl = Resolve-MicrosoftCatalogUrl -CatalogId $Entry.CatalogId
+        }
+        catch {
+            Write-Warning "[CATALOG-WARN] Could not resolve CatalogId $($Entry.CatalogId) for ${name}: $_"
+        }
     }
 
     $downloadedOk = $false
     if ($downloadUrl) {
         try {
             Write-Host "[FETCH] Checking online source for $name..."
-            Invoke-WebRequest -Uri $downloadUrl -OutFile $tempFile -UseBasicParsing
+            Invoke-WebRequest -Uri $downloadUrl -OutFile $tempFile -UseBasicParsing -UserAgent "Mozilla/5.0"
             if ((Test-Path $tempFile) -and ((Get-Item $tempFile).Length -gt 0)) {
                 $downloadedOk = $true
             }
-        } catch {
+        }
+        catch {
             Write-Warning "[FETCH-WARN] Online download unavailable for ${name}: $_"
         }
     }
-
     $localExists = Test-Path $cachedPath
-    $localHash   = if ($localExists) { (Get-FileHash -Path $cachedPath -Algorithm SHA256).Hash } else { $null }
-
+    $localHash = if ($localExists) { (Get-FileHash -Path $cachedPath -Algorithm SHA256).Hash } else { $null }
     if ($downloadedOk) {
         $onlineHash = (Get-FileHash -Path $tempFile -Algorithm SHA256).Hash
         if ($localExists -and ($localHash -eq $onlineHash)) {
             Write-Host "[NO-OP] $name matches cached SHA-256 ($onlineHash)."
             Remove-Item -Path $tempFile -Force -ErrorAction SilentlyContinue
-        } else {
+        }
+        else {
             Write-Host "[UPDATE-CACHE] Updating cached $fileName (SHA-256: $onlineHash)."
             Copy-Item -Path $tempFile -Destination $cachedPath -Force
             Remove-Item -Path $tempFile -Force -ErrorAction SilentlyContinue
             $hashManifest[$cacheKey] = $onlineHash
         }
-    } elseif ($localExists) {
+    }
+    elseif ($localExists) {
         Write-Host "[RETAIN-LOCAL] Using cached $fileName (SHA-256: $localHash)."
         if (-not $hashManifest.ContainsKey($cacheKey)) {
             $hashManifest[$cacheKey] = $localHash
         }
-    } else {
+    }
+    else {
         Write-Host "::warning title=Missing Driver Package::Both online source and local cache are missing for '$name' ($fileName). Continuing build without this package."
         return
     }
-
     # Stage into DISM_Ready and/or SetupComplete
     $stageMode = if ($Entry.PSObject.Properties["StageMode"] -and $Entry.StageMode) { $Entry.StageMode } else { "DISM" }
-    $subPath   = if ($Entry.PSObject.Properties["ExtractSubPath"]) { $Entry.ExtractSubPath } else { "" }
-
+    $subPath = if ($Entry.PSObject.Properties["ExtractSubPath"]) { $Entry.ExtractSubPath } else { "" }
     if ($stageMode -in @("DISM", "Both")) {
         $targetDir = Join-Path $dismReadyDir $name
-        Write-Host "[STAGE-DISM] Extracting $fileName -> Drivers\DISM_Ready\$name"
+        Write-Host "[STAGE-DISM] Extracting $fileName -> Drivers\DISM_Ready$name"
         Expand-DriverPackage -ArchivePath $cachedPath -DestinationDir $targetDir -ExtractSubPath $subPath
     }
-
     if ($stageMode -in @("SetupComplete", "Both")) {
         $scSubDir = Join-Path $setupCompleteDir $name
         New-Item -ItemType Directory -Path $scSubDir -Force | Out-Null
@@ -195,8 +243,9 @@ function Sync-ManifestDriver {
 }
 
 # 1. Process Base Model Drivers
+
 if ($IncludeModelDrivers -and ($Model -ne "none-generic")) {
-    $manifestPath = Join-Path $repoRoot "Models\$Model\drivers.json"
+    $manifestPath = Join-Path $repoRoot "Models$Model\drivers.json"
     if (Test-Path $manifestPath) {
         Write-Host "=== Syncing Base Drivers for Model: $Model ==="
         $manifest = Get-Content -Path $manifestPath -Raw | ConvertFrom-Json
@@ -206,38 +255,43 @@ if ($IncludeModelDrivers -and ($Model -ne "none-generic")) {
                 Sync-ManifestDriver -Entry $driver
             }
         }
-    } else {
-        Write-Host "::warning title=Missing Model Manifest::No drivers.json found at Models\$Model\drivers.json. Skipping model drivers."
     }
-} else {
+    else {
+        Write-Host "::warning title=Missing Model Manifest::No drivers.json found at Models$Model\drivers.json. Skipping model drivers."
+    }
+}
+else {
     Write-Host "=== Skipping Base Model Drivers (Model=$Model, IncludeModelDrivers=$IncludeModelDrivers) ==="
 }
 
-# 2. Process Repo-Cached Add-on Hardware Drivers (DriverCache\Addon\)
+# 2. Process Repo-Cached Add-on Hardware Drivers (DriverCache\Addon)
+
 if ($IncludeAddonHardware) {
     Write-Host "=== Staging Add-on Hardware Drivers from DriverCache\Addon ==="
     $addonFiles = Get-ChildItem -Path $addonCacheDir -File -ErrorAction SilentlyContinue | Where-Object {
         # For split 7z volumes (.7z.001, .7z.002), only trigger extraction on .001
-        if ($_.Name -match "\.7z\.(\d+)$") {
+        if ($.Name -match ".7z.(\d+)$") {
             return ($Matches[1] -eq "001")
         }
-        return ($_.Extension -in @(".zip", ".7z", ".cab", ".exe"))
+        return ($.Extension -in @(".zip", ".7z", ".cab", ".exe"))
     }
-
     if (-not $addonFiles) {
         Write-Host "::warning title=No Add-on Drivers Found::IncludeAddonHardware was enabled, but DriverCache\Addon\ contains no driver archives."
-    } else {
+    }
+    else {
         foreach ($addon in $addonFiles) {
-            $baseLabel = $addon.Name -replace "\.(zip|7z\.001|7z|cab|exe)$", ""
+            $baseLabel = $addon.Name -replace ".(zip|7z.001|7z|cab|exe)$", ""
             $targetDir = Join-Path $dismReadyDir ("Addon_" + $baseLabel)
             Write-Host "[STAGE-ADDON] Extracting $($addon.Name) -> Drivers\DISM_Ready\Addon_$baseLabel"
             Expand-DriverPackage -ArchivePath $addon.FullName -DestinationDir $targetDir
         }
     }
-} else {
+}
+else {
     Write-Host "=== Skipping Add-on Hardware Drivers (IncludeAddonHardware=false) ==="
 }
 
-#3. Persist updated SHA-256 manifest
+# 3. Persist updated SHA-256 manifest
+
 $hashManifest | ConvertTo-Json -Depth 4 | Set-Content -Path $hashesFile -Encoding UTF8
 Write-Host "=== Driver Sync Complete ==="
