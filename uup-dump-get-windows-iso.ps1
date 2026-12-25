@@ -123,7 +123,7 @@ Push-Location $buildDir
 try {
     $cmdPath = Join-Path $buildDir "uup_download_windows.cmd"
     $cmdContent = Get-Content -Path $cmdPath -Raw
-    $cmdContent = $cmdContent -replace '(?i)\bpause\b(\s*>\s*nul)?', 'rem pause'
+    $cmdContent = $cmdContent -replace '(?i)\bpause\b(\s*>\s*nul)?', 'echo.'
     Set-Content -Path $cmdPath -Value $cmdContent -Encoding ASCII
 
     Write-Host "Executing uup_download_windows.cmd..."
