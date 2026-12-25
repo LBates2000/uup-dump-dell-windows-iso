@@ -1,0 +1,17 @@
+
+Model          Id    InCatalogPC CatalogPath
+-----          --    ----------- -----------
+latitude-e6530 4FY5P       False MISSING (needs fallbackRelativePath)
+latitude-e7440 4FY5P       False MISSING (needs fallbackRelativePath)
+optiplex-790   4FY5P       False MISSING (needs fallbackRelativePath)
+optiplex-790   4FY5P       False MISSING (needs fallbackRelativePath)
+optiplex-790   4FY5P       False MISSING (needs fallbackRelativePath)
+optiplex-790   4FY5P       False MISSING (needs fallbackRelativePath)
+precision-3620 4FY5P       False MISSING (needs fallbackRelativePath)
+precision-3630 4FY5P       False MISSING (needs fallbackRelativePath)
+xps-15-9575    4FY5P       False MISSING (needs fallbackRelativePath)
+xps-8900       4FY5P       False MISSING (needs fallbackRelativePath)
+xps-8900       4FY5P       False MISSING (needs fallbackRelativePath)
+xps-8900       4FY5P       False MISSING (needs fallbackRelativePath)
+xps-8900       4FY5P       False MISSING (needs fallbackRelativePath)
+

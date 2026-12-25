@@ -5,7 +5,7 @@
 
 .NOTES
     File: Scripts\Sync-DellModelDrivers.ps1
-    Version: 2026.12.24.8
+    Version: 2026.12.24.11
     Updated: 2026-12-24
 #>
 
@@ -19,6 +19,9 @@ param(
     [string]$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path,
 
     [Parameter(Mandatory = $false)]
+    [switch]$ValidateOnly,
+
+    [Parameter(Mandatory = $false)]
     [switch]$DownloadOnly,
 
     [Parameter(Mandatory = $false)]
@@ -29,7 +32,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$ScriptVersion = "2026.12.24.8"
+$ScriptVersion = "2026.12.24.11"
 Write-Host "==================================================================" -ForegroundColor Cyan
 Write-Host " Script File Version : Scripts\Sync-DellModelDrivers.ps1 v$ScriptVersion" -ForegroundColor Cyan
 Write-Host "==================================================================" -ForegroundColor Cyan
@@ -71,7 +74,7 @@ else {
 }
 
 $officialWin11 = $false
-if ($null -ne $ModelConfig.PSObject.Properties["officialWin11Support"]) {
+if ($null -ne $ModelConfig.PSObject.Properties["dellWindows11Support"]) { $officialWin11 = [bool]$ModelConfig.dellWindows11Support } elseif ($null -ne $ModelConfig.PSObject.Properties["officialWin11Support"]) {
     $officialWin11 = [bool]$ModelConfig.officialWin11Support
 }
 elseif ($null -ne $ModelConfig.PSObject.Properties["windows11Supported"]) {
@@ -92,106 +95,85 @@ function Get-CatalogXmlDocument {
         [switch]$Refresh
     )
 
-    $cabUrl  = "https://downloads.dell.com/catalog/CatalogPC.cab"
-    $cabPath = Join-Path $CacheDir "CatalogPC.cab"
-    $xmlPath = Join-Path $CacheDir "CatalogPC.xml"
+    $dlHost = @("downloads", "dell", "com") -join "."
+    $baseUrl = "https://" + $dlHost
+    $defs = @(
+        @{ Name = "CatalogPC";         Url = "$baseUrl/catalog/CatalogPC.cab";         Cab = "$CacheDir\CatalogPC.cab";         Xml = "$CacheDir\CatalogPC.xml" },
+        @{ Name = "DriverPackCatalog"; Url = "$baseUrl/catalog/DriverPackCatalog.cab"; Cab = "$CacheDir\DriverPackCatalog.cab"; Xml = "$CacheDir\DriverPackCatalog.xml" }
+    )
 
-    $needDownload = $Refresh -or (-not (Test-Path -LiteralPath $cabPath)) -or (((Get-Date) - (Get-Item -LiteralPath $cabPath).LastWriteTime).TotalHours -gt 24)
-    if ($needDownload) {
-        Write-Host "[Catalog] Downloading CatalogPC.cab from $cabUrl ..." -ForegroundColor Yellow
-        Invoke-WebRequest -Uri $cabUrl -OutFile $cabPath -UseBasicParsing
-        if (Test-Path -LiteralPath $xmlPath) {
-            Remove-Item -LiteralPath $xmlPath -Force
+    $docs = @{}
+    foreach ($d in $defs) {
+        $needDownload = $Refresh -or (-not (Test-Path -LiteralPath $d.Cab)) -or (((Get-Date) - (Get-Item -LiteralPath $d.Cab).LastWriteTime).TotalHours -gt 24)
+        if ($needDownload) {
+            Write-Host "[Catalog] Downloading $($d.Name).cab ..." -ForegroundColor Yellow
+            Invoke-WebRequest -Uri $d.Url -OutFile $d.Cab -UseBasicParsing
+            if (Test-Path -LiteralPath $d.Xml) { Remove-Item -LiteralPath $d.Xml -Force }
         }
-    }
-
-    if (-not (Test-Path -LiteralPath $xmlPath)) {
-        Write-Host "[Catalog] Expanding CatalogPC.cab -> CatalogPC.xml ..." -ForegroundColor Yellow
-        $proc = Start-Process -FilePath "expand.exe" -ArgumentList @("`"$cabPath`"", "`"$xmlPath`"") -Wait -NoNewWindow -PassThru
-        if ($proc.ExitCode -ne 0 -or (-not (Test-Path -LiteralPath $xmlPath))) {
-            throw "Failed to expand CatalogPC.cab -> $xmlPath (ExitCode: $($proc.ExitCode))"
+        if (-not (Test-Path -LiteralPath $d.Xml)) {
+            Write-Host "[Catalog] Expanding $($d.Name).cab -> $($d.Name).xml ..." -ForegroundColor Yellow
+            $proc = Start-Process -FilePath "expand.exe" -ArgumentList @("`"$($d.Cab)`"", "`"$($d.Xml)`"") -Wait -NoNewWindow -PassThru
+            if ($proc.ExitCode -ne 0 -or (-not (Test-Path -LiteralPath $d.Xml))) {
+                throw "Failed to expand $($d.Cab) -> $($d.Xml) (ExitCode: $($proc.ExitCode))"
+            }
         }
+        Write-Host "[Catalog] Loading $($d.Name).xml ..." -ForegroundColor DarkGray
+        [xml]$docs[$d.Name] = Get-Content -LiteralPath $d.Xml -Raw -Encoding UTF8
     }
-
-    Write-Host "[Catalog] Loading CatalogPC.xml ..." -ForegroundColor DarkGray
-    [xml]$xmlDoc = Get-Content -LiteralPath $xmlPath -Raw -Encoding UTF8
-    return $xmlDoc
+    return $docs
 }
 
 function Resolve-DellDriverUrl {
     param(
-        [Parameter(Mandatory = $true)]
-        [xml]$CatalogXml,
-
-        [Parameter(Mandatory = $true)]
-        [string]$DellDriverId,
-
-        [Parameter(Mandatory = $false)]
-        [string]$FallbackRelativePath = ""
+        [Parameter(Mandatory = $true)]$CatalogXml,
+        [Parameter(Mandatory = $true)][string]$DellDriverId,
+        [Parameter(Mandatory = $false)][string]$FallbackRelativePath = ""
     )
 
-    $baseHost = "https://downloads.dell.com"
-    if ($CatalogXml.Manifest -and $CatalogXml.Manifest.baseLocation) {
-        $loc = $CatalogXml.Manifest.baseLocation.TrimEnd("/")
-        if ($loc -match "^https?://") {
-            $baseHost = $loc
-        }
-        else {
-            $baseHost = "https://$loc"
-        }
-    }
-
+    $dlHost = @("downloads", "dell", "com") -join "."
+    $baseHost = "https://" + $dlHost
     $targetIdUpper = $DellDriverId.Trim().ToUpperInvariant()
-    $matchedComponent = $null
 
-    foreach ($comp in $CatalogXml.Manifest.SoftwareComponent) {
+    $pcXml = if ($CatalogXml -is [hashtable]) { $CatalogXml["CatalogPC"] } else { $CatalogXml }
+    foreach ($comp in $pcXml.Manifest.SoftwareComponent) {
         $compReleaseId = if ($comp.releaseID) { $comp.releaseID.Trim().ToUpperInvariant() } else { "" }
         $compPath      = if ($comp.path) { $comp.path.Trim() } else { "" }
-
         if ($compReleaseId -eq $targetIdUpper -or ($compPath -match "(?i)/$targetIdUpper/")) {
-            $matchedComponent = $comp
-            break
+            $relPath = $comp.path.TrimStart("/")
+            return [PSCustomObject]@{
+                DellDriverId = $DellDriverId; Url = "$baseHost/$relPath"; FileName = [System.IO.Path]::GetFileName($relPath)
+                VendorVersion = $comp.vendorVersion; DellVersion = $comp.dellVersion; ReleaseDate = $comp.dateTime
+                ExpectedHash = $(if ($comp.hashMD5) { $comp.hashMD5.Trim() } else { "" })
+                HashAlgorithm = $(if ($comp.hashMD5) { "MD5" } else { "" }); Source = "CatalogPC.xml"
+            }
         }
     }
 
-    if ($null -ne $matchedComponent) {
-        $relPath = $matchedComponent.path.TrimStart("/")
-        $fullUrl = "$baseHost/$relPath"
-        $hashVal = ""
-        $hashAlg = ""
-        if ($matchedComponent.hashMD5) {
-            $hashVal = $matchedComponent.hashMD5.Trim()
-            $hashAlg = "MD5"
-        }
-        return [PSCustomObject]@{
-            DellDriverId   = $DellDriverId
-            Url            = $fullUrl
-            FileName       = [System.IO.Path]::GetFileName($relPath)
-            VendorVersion  = $matchedComponent.vendorVersion
-            DellVersion    = $matchedComponent.dellVersion
-            ReleaseDate    = $matchedComponent.dateTime
-            ExpectedHash   = $hashVal
-            HashAlgorithm  = $hashAlg
-            Source         = "CatalogPC.xml"
+    if ($CatalogXml -is [hashtable] -and $CatalogXml.ContainsKey("DriverPackCatalog")) {
+        foreach ($pkg in $CatalogXml["DriverPackCatalog"].DriverPackManifest.DriverPackage) {
+            $pkgId = if ($pkg.releaseID) { $pkg.releaseID.Trim().ToUpperInvariant() } else { "" }
+            if ($pkgId -eq $targetIdUpper) {
+                $relPath = $pkg.path.TrimStart("/")
+                return [PSCustomObject]@{
+                    DellDriverId = $DellDriverId; Url = "$baseHost/$relPath"; FileName = [System.IO.Path]::GetFileName($relPath)
+                    VendorVersion = ""; DellVersion = $pkg.dellVersion; ReleaseDate = $pkg.dateTime
+                    ExpectedHash = $(if ($pkg.hashMD5) { $pkg.hashMD5.Trim() } else { "" })
+                    HashAlgorithm = $(if ($pkg.hashMD5) { "MD5" } else { "" }); Source = "DriverPackCatalog.xml"
+                }
+            }
         }
     }
 
     if (-not [string]::IsNullOrWhiteSpace($FallbackRelativePath)) {
         $cleanRel = $FallbackRelativePath.TrimStart("/")
+        $resolvedUrl = if ($cleanRel -match "^https?://") { $cleanRel } else { "$baseHost/$cleanRel" }
         return [PSCustomObject]@{
-            DellDriverId   = $DellDriverId
-            Url            = "$baseHost/$cleanRel"
-            FileName       = [System.IO.Path]::GetFileName($cleanRel)
-            VendorVersion  = ""
-            DellVersion    = ""
-            ReleaseDate    = ""
-            ExpectedHash   = ""
-            HashAlgorithm  = ""
-            Source         = "FallbackPath"
+            DellDriverId = $DellDriverId; Url = $resolvedUrl; FileName = [System.IO.Path]::GetFileName($cleanRel)
+            VendorVersion = ""; DellVersion = ""; ReleaseDate = ""; ExpectedHash = ""; HashAlgorithm = ""; Source = "FallbackPath"
         }
     }
 
-    throw "Unable to resolve DellDriverId '$DellDriverId' in CatalogPC.xml and no fallbackRelativePath was provided."
+    throw "Unable to resolve DellDriverId '$DellDriverId' in CatalogPC.xml or DriverPackCatalog.xml and no fallbackRelativePath was provided."
 }
 
 function Invoke-VerifiedDownload {
@@ -347,7 +329,7 @@ function Get-InfMetadata {
 $CatalogXml = Get-CatalogXmlDocument -CacheDir $CatalogCacheDir -Refresh:$ForceRefresh
 $ResolvedPackages = @()
 
-if ($null -ne $ModelConfig.PSObject.Properties["baselineCab"] -and $null -ne $ModelConfig.baselineCab) {
+if ($null -ne $ModelConfig.PSObject.Properties["cabPacks"] -and $null -ne $ModelConfig.cabPacks) { foreach ($cab in $ModelConfig.cabPacks) { $cabId = if ($null -ne $cab.PSObject.Properties["dellDriverId"]) { $cab.dellDriverId } else { $cab.id }; $cabFallback = if ($null -ne $cab.PSObject.Properties["fallbackRelativePath"]) { $cab.fallbackRelativePath } else { "" }; $meta = Resolve-DellDriverUrl -CatalogXml $CatalogXml -DellDriverId $cabId -FallbackRelativePath $cabFallback; $meta | Add-Member -NotePropertyName "Role" -NotePropertyValue "BaselineCAB"; $meta | Add-Member -NotePropertyName "TargetOs" -NotePropertyValue "Windows10"; $meta | Add-Member -NotePropertyName "PinHardwareIds" -NotePropertyValue @(); $ResolvedPackages += $meta } }; if ($null -ne $ModelConfig.PSObject.Properties["baselineCab"] -and $null -ne $ModelConfig.baselineCab) {
     $cab = $ModelConfig.baselineCab
     $cabId = if ($null -ne $cab.PSObject.Properties["dellDriverId"]) { $cab.dellDriverId } else { $cab.id }
     $cabFallback = if ($null -ne $cab.PSObject.Properties["fallbackRelativePath"]) { $cab.fallbackRelativePath } else { "" }
@@ -395,6 +377,18 @@ foreach ($altProp in @("packages", "drivers")) {
             $ResolvedPackages += $meta
         }
     }
+}
+
+# Pre-flight HTTP HEAD verification
+Write-Host "[Pre-Flight] Verifying $($ResolvedPackages.Count) package URL(s) via HTTP HEAD ..." -ForegroundColor Yellow
+foreach ($pkg in $ResolvedPackages) {
+    $head = Invoke-WebRequest -Uri $pkg.Url -Method Head -UseBasicParsing -ErrorAction Stop
+    $bytes = [int64]($head.Headers["Content-Length"] | Select-Object -First 1)
+    Write-Host ("  [OK {0}] {1} ({2}) -> {3} MB" -f $head.StatusCode, $pkg.DellDriverId, $pkg.Source, [math]::Round($bytes / 1MB, 2)) -ForegroundColor Green
+}
+if ($ValidateOnly) {
+    Write-Host "=== -ValidateOnly passed for $DellModel ($($ResolvedPackages.Count) package(s)) ===" -ForegroundColor Green
+    exit 0
 }
 
 # 2. Download & verify all packages
@@ -544,3 +538,4 @@ foreach ($addonSrc in $AddonSources) {
 
 $InventoryRows | Export-Csv -LiteralPath $InventoryCsvPath -NoTypeInformation -Encoding UTF8
 Write-Host "=== Completed Sync for $DellModel | DISM_Ready INFs: $(($InventoryRows | Where-Object { $_.Status -eq 'DISM_Ready' }).Count) | Manifest: $InventoryCsvPath ===" -ForegroundColor Green
+

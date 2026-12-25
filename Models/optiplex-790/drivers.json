@@ -3,39 +3,27 @@
   "displayName": "Dell OptiPlex 790 (MT / DT / SFF / USFF)",
   "systemId": "04AD",
   "dellWindows11Support": false,
-  "windows11Notes": "Not supported by Dell for Windows 11 (2nd Gen Intel Core). Uses Win7 CAB + Win8.1 x64 DUPs with pinned MEI/HECI driver.",
+  "windows11Notes": "Not supported by Dell for Windows 11 (2nd Gen Intel Core). Uses Win7 A09 CAB (GTMXV) + Win8/8.1 x64 DUPs.",
   "catalogId": "35da9f56-3f31-4b6e-9cd7-7b89c3cfacdc",
   "cabPacks": [
     {
-      "dellDriverId": "M0X71",
-      "description": "OptiPlex 790 Windows 7 Enterprise Driver CAB (A06)",
+      "dellDriverId": "GTMXV",
+      "description": "OptiPlex 790 Windows 7 Enterprise Driver CAB (A09)",
+      "fallbackRelativePath": "FOLDER02584344M/1/790-win7-A09-GTMXV.CAB",
       "os": "Win7",
-      "arch": "x64",
-      "required": true
-    }
-  ],
-  "dupPackages": [
-    {
-      "dellDriverId": "594D4",
-      "description": "Intel Management Engine Interface (MEI / HECI) Driver (Windows 8/8.1 x64)",
-      "os": "Win8.1",
       "arch": "x64",
       "pinHardwareIds": [
         "PCI\\VEN_8086&DEV_1C3A",
         "PCI\\VEN_8086&DEV_1C3A&SUBSYS_04AD1028"
       ],
       "required": true
-    },
+    }
+  ],
+  "dupPackages": [
     {
-      "dellDriverId": "9G5Y4",
-      "description": "Intel Chipset Device Software / Q65 Express Driver (Windows 8/8.1 x64)",
-      "os": "Win8.1",
-      "arch": "x64",
-      "required": true
-    },
-    {
-      "dellDriverId": "W18H5",
-      "description": "Intel 82579LM Gigabit Ethernet LAN Driver (Windows 8/8.1 x64)",
+      "dellDriverId": "594D4",
+      "description": "Realtek ALC269 HD Audio Driver (Windows 8/8.1 x64)",
+      "fallbackRelativePath": "FOLDER01693556M/3/Audio_Driver_594D4_WN_6.0.1.5985_A14.EXE",
       "os": "Win8.1",
       "arch": "x64",
       "required": true

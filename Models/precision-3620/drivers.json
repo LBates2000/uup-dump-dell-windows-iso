@@ -7,7 +7,7 @@
   "catalogId": "",
   "cabPacks": [
     {
-      "dellDriverId": "2NHP8",
+      "dellDriverId": "7T7FD",
       "description": "Precision T3620 Windows 10 Enterprise Driver Pack (A12)",
       "os": "Win10",
       "arch": "x64",
@@ -26,3 +26,4 @@
     "notes": "Drop packaged add-on driver folders into DriverCache\\precision-3620\\Addon\\ or DriverCache\\_SharedAddons\\"
   }
 }
+

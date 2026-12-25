@@ -12,28 +12,32 @@
       "description": "Intel 100 Series / Z170 Chipset Driver (Windows 10 x64, A01)",
       "os": "Win10",
       "arch": "x64",
-      "required": true
+      "required": true,
+      "fallbackRelativePath": "FOLDER03474425M/3/Intel-Chipset-Driver_GJTX1_WIN_10.1.1.13_A01_02.EXE"
     },
     {
       "dellDriverId": "X37VM",
       "description": "Intel Management Engine Components Installer (Windows 10 x64, A01)",
       "os": "Win10",
       "arch": "x64",
-      "required": true
+      "required": true,
+      "fallbackRelativePath": "FOLDER03867875M/27/Intel-Management-Engine-Components-Installer_X37VM_WIN_11.5.0.1020_A01_18.EXE"
     },
     {
       "dellDriverId": "02RN8",
       "description": "Intel Rapid Storage Technology Driver (Windows 10 x64, A05)",
       "os": "Win10",
       "arch": "x64",
-      "required": true
+      "required": true,
+      "fallbackRelativePath": "FOLDER04145996M/5/Intel-Rapid-Storage-Technology-Driver-and-Management_02RN8_WIN_15.2.10.1044_A05_01.EXE"
     },
     {
       "dellDriverId": "4FY5P",
       "description": "Realtek ALC3861 High Definition Audio Driver (Windows 10 x64, A00)",
       "os": "Win10",
       "arch": "x64",
-      "required": false
+      "required": false,
+      "fallbackRelativePath": "FOLDER03196714M/2/Realtek-Audio-Driver_4FY5P_WIN_6.0.1.7541_A00_01.EXE"
     }
   ],
   "addonSupport": {
