@@ -5,3 +5,12 @@ UUP_Work/
 *.iso
 *.iso.sha256.txt
 *.iso.json
+
+# Dell DriverCache transient downloads, catalogs, & generated staging folders
+DriverCache/_Catalog/
+DriverCache/*/Downloads/
+DriverCache/*/Extracted/
+DriverCache/*/DISM_Ready/
+DriverCache/*/Superseded_Old/
+DriverCache/*/driver_inventory.csv
+BuildWork/
