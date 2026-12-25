@@ -1,4 +1,5 @@
 {
+  "_version": "2026.12.24.6",
   "description": "Declarative application bundle installed during SetupComplete via winget and/or local offline installers in Apps\\OfflineInstallers\\",
   "wingetApps": [
     {

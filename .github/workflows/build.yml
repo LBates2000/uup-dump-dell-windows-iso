@@ -1,50 +1,104 @@
+# ==============================================================================
+# File: .github/workflows/build.yml
+# Version: 2026.12.24.6
+# Updated: 2026-12-24
+# ==============================================================================
 name: Build Windows 11 ISO with Dell Drivers
 
 on:
   workflow_dispatch:
     inputs:
       dell_model:
-        description: 'Target Dell Model (default: optiplex-790 for initial testing)'
+        description: 'Target Dell Model (alphabetical; default: optiplex-790 for initial testing)'
         required: true
         default: 'optiplex-790'
         type: choice
         options:
-          - optiplex-790
-          - precision-3630
-          - precision-3620
-          - xps-8900
-          - xps-15-9575
-          - latitude-e7440
           - latitude-e6530
-      windows_build:
-        description: 'Windows 11 Build / Release (e.g., 24H2 or 26100)'
+          - latitude-e7440
+          - optiplex-790
+          - precision-3620
+          - precision-3630
+          - xps-15-9575
+          - xps-8900
+      driver_scope:
+        description: 'Hardware Driver Injection Scope'
         required: true
-        default: '24H2'
+        default: 'base-and-addon'
+        type: choice
+        options:
+          - base-and-addon
+          - base-only
+          - addon-only
+          - none
+      windows_build:
+        description: 'Windows 11 Release/Build ("latest" = newest retail 26H2+ build, or specify e.g. 26H2 / 26300)'
+        required: true
+        default: 'latest'
         type: string
       windows_edition:
-        description: 'Windows 11 Edition SKU (e.g., Professional, ProfessionalWorkstation)'
+        description: 'Windows 11 Edition SKU (default: Professional; or multi-edition for all WIM indexes)'
         required: true
         default: 'Professional'
-        type: string
-      force_refresh_drivers:
-        description: 'Force re-download of CatalogPC.cab and Dell driver packages'
+        type: choice
+        options:
+          - Professional
+          - ProfessionalWorkstation
+          - Core
+          - Education
+          - Enterprise
+          - multi-edition
+      install_apps:
+        description: 'Bundle Core Applications (from Apps\ / winget manifest)'
+        required: false
+        default: true
+        type: boolean
+      install_codecs:
+        description: 'Bundle Media Codecs (HEVC, VP9, AV1, Dolby/DTS OEM packages from Codecs\)'
+        required: false
+        default: true
+        type: boolean
+      install_office:
+        description: 'Bundle Microsoft Office (ODT configuration from Office\)'
         required: false
         default: false
+        type: boolean
+      include_netfx3:
+        description: 'Enable .NET Framework 3.5 (NetFx3) offline from ISO sxs'
+        required: false
+        default: true
+        type: boolean
+      bypass_win11_checks:
+        description: 'Inject Win11 TPM/CPU/RAM bypass registry keys for unsupported hardware'
+        required: false
+        default: true
         type: boolean
       inject_autounattend:
         description: 'Inject autounattend.xml (1GB EFI + 3 equal OS partitions + legacy driver locks)'
         required: false
         default: true
         type: boolean
+      force_refresh_drivers:
+        description: 'Force re-download of CatalogPC.cab and Dell driver packages'
+        required: false
+        default: false
+        type: boolean
 
 env:
+  WORKFLOW_VERSION: '2026.12.24.6'
   TARGET_MODEL: ${{ github.event.inputs.dell_model }}
-  WIN_BUILD: ${{ github.event.inputs.windows_build }}
-  WIN_EDITION: ${{ github.event.inputs.windows_edition }}
+  DRIVER_SCOPE: ${{ github.event.inputs.driver_scope }}
+  WIN_BUILD_INPUT: ${{ github.event.inputs.windows_build }}
+  WIN_EDITION_SKU: ${{ github.event.inputs.windows_edition }}
+  INSTALL_APPS: ${{ github.event.inputs.install_apps }}
+  INSTALL_CODECS: ${{ github.event.inputs.install_codecs }}
+  INSTALL_OFFICE: ${{ github.event.inputs.install_office }}
+  INCLUDE_NETFX3: ${{ github.event.inputs.include_netfx3 }}
+  BYPASS_WIN11_CHECKS: ${{ github.event.inputs.bypass_win11_checks }}
 
 jobs:
   build-iso:
-    name: Build Win11 ISO (${{ github.event.inputs.dell_model }})
+    name: Build Win11 ISO (${{ github.event.inputs.dell_model }} | ${{ github.event.inputs.windows_edition }})
     runs-on: windows-latest
     timeout-minutes: 180
 
@@ -52,20 +106,48 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Verify workspace paths and prerequisites
+      - name: Map Windows Edition SKU & Verify Prerequisites
         shell: pwsh
         run: |
-          Write-Host "Workspace: $env:GITHUB_WORKSPACE"
-          Write-Host "Target Model: $env:TARGET_MODEL"
-          $requiredFiles = @(
-            "Scripts\Sync-DellModelDrivers.ps1",
-            "Models\$env:TARGET_MODEL\drivers.json"
-          )
-          foreach ($f in $requiredFiles) {
-            if (-not (Test-Path -LiteralPath $f)) {
-              throw "Missing required file: $f"
+          Write-Host "==================================================================" -ForegroundColor Cyan
+          Write-Host " Workflow File Version : .github/workflows/build.yml v$env:WORKFLOW_VERSION" -ForegroundColor Cyan
+          Write-Host "==================================================================" -ForegroundColor Cyan
+
+          $editionWimRegexMap = @{
+            "Core"                    = "Windows 11 Home$"
+            "Professional"            = "Windows 11 Pro$"
+            "ProfessionalWorkstation" = "Windows 11 Pro for Workstations$"
+            "Education"               = "Windows 11 Education$"
+            "Enterprise"              = "Windows 11 Enterprise$"
+            "multi-edition"           = ".*"
+          }
+
+          $sku = "$env:WIN_EDITION_SKU".Trim()
+          $wimRegex = if ($editionWimRegexMap.ContainsKey($sku)) { $editionWimRegexMap[$sku] } else { "Windows 11 Pro$" }
+          $editionSlug = ($sku -replace '[^A-Za-z0-9]+', '')
+
+          "WIN_EDITION_REGEX=$wimRegex" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "WIN_EDITION_SLUG=$editionSlug" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+          Write-Host "Workspace     : $env:GITHUB_WORKSPACE"
+          Write-Host "Target Model  : $env:TARGET_MODEL"
+          Write-Host "Driver Scope  : $env:DRIVER_SCOPE"
+          Write-Host "Build Input   : $env:WIN_BUILD_INPUT"
+          Write-Host "Edition SKU   : $sku"
+          Write-Host "Bundles       : Apps=$env:INSTALL_APPS | Codecs=$env:INSTALL_CODECS | Office=$env:INSTALL_OFFICE | NetFx3=$env:INCLUDE_NETFX3 | Win11Bypass=$env:BYPASS_WIN11_CHECKS"
+
+          if ($env:DRIVER_SCOPE -ne "none") {
+            $requiredFiles = @(
+              "Scripts\Sync-DellModelDrivers.ps1",
+              "Models\$env:TARGET_MODEL\drivers.json"
+            )
+            foreach ($f in $requiredFiles) {
+              if (-not (Test-Path -LiteralPath $f)) {
+                throw "Missing required file: $f"
+              }
             }
           }
+
           if (-not (Get-Command oscdimg.exe -ErrorAction SilentlyContinue)) {
             $adkOscdimg = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\Assessment and Deployment Kit\Deployment Tools\amd64\Oscdimg\oscdimg.exe" -ErrorAction SilentlyContinue
             if ($adkOscdimg) {
@@ -75,7 +157,53 @@ jobs:
             }
           }
 
+      - name: Resolve Latest Windows 11 Retail Build via UUP dump API
+        shell: pwsh
+        run: |
+          $requested = "$env:WIN_BUILD_INPUT".Trim()
+          $resolvedRelease = $requested
+          $resolvedBuildLabel = $requested
+
+          if ($requested -match '^(latest|newest|auto)$') {
+            Write-Host "[UUP API] Querying UUP dump for newest Windows 11 amd64 retail build..." -ForegroundColor Cyan
+            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+            $apiUrl = "https://api.uupdump.net/listid.php?search=Windows%2011%20x64&sortByDate=1"
+            try {
+              $resp = Invoke-RestMethod -Uri $apiUrl -UseBasicParsing -TimeoutSec 30
+              $builds = @()
+              if ($resp -and $resp.response -and $resp.response.builds) {
+                $builds = @($resp.response.builds.PSObject.Properties | ForEach-Object { $_.Value })
+              }
+
+              $retailCandidate = $builds | Where-Object {
+                $_.arch -eq "amd64" -and
+                $_.title -match "Windows 11" -and
+                $_.title -notmatch "Insider Preview|Dev Channel|Canary|Beta Channel|Server|ARM64|Next"
+              } | Select-Object -First 1
+
+              if ($retailCandidate -and $retailCandidate.build) {
+                $resolvedRelease = $retailCandidate.build.Trim()
+                $resolvedBuildLabel = $resolvedRelease
+                Write-Host "[UUP API] Resolved latest retail Windows 11 build: $resolvedRelease ($($retailCandidate.title))" -ForegroundColor Green
+              }
+              else {
+                Write-Warning "[UUP API] Could not isolate a retail build entry from API response; falling back to '26H2'."
+                $resolvedRelease = "26H2"
+                $resolvedBuildLabel = "26H2_latest"
+              }
+            }
+            catch {
+              Write-Warning "[UUP API] Lookup failed ($($_.Exception.Message)); falling back to '26H2'."
+              $resolvedRelease = "26H2"
+              $resolvedBuildLabel = "26H2_latest"
+            }
+          }
+
+          "WIN_RELEASE=$resolvedRelease" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "WIN_BUILD_LABEL=$resolvedBuildLabel" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
       - name: Restore Dell DriverCache
+        if: ${{ github.event.inputs.driver_scope != 'none' }}
         uses: actions/cache@v4
         with:
           path: |
@@ -86,9 +214,20 @@ jobs:
           restore-keys: |
             dell-drivers-${{ github.event.inputs.dell_model }}-
 
-      - name: Sync & Deduplicate Dell Model + Addon Drivers
+      - name: Sync & Stage Drivers According to Scope (${{ github.event.inputs.driver_scope }})
         shell: pwsh
         run: |
+          $scopedStagingDir = "$env:GITHUB_WORKSPACE\BuildWork\StagedDrivers"
+          if (Test-Path -LiteralPath $scopedStagingDir) {
+            Remove-Item -LiteralPath $scopedStagingDir -Recurse -Force
+          }
+          New-Item -ItemType Directory -Path $scopedStagingDir -Force | Out-Null
+
+          if ($env:DRIVER_SCOPE -eq "none") {
+            Write-Host "[Drivers] driver_scope='none' selected — skipping all model base and add-on drivers." -ForegroundColor Yellow
+            exit 0
+          }
+
           $syncArgs = @{
             DellModel = "$env:TARGET_MODEL"
             RepoRoot  = "$env:GITHUB_WORKSPACE"
@@ -98,12 +237,29 @@ jobs:
           }
           & ".\Scripts\Sync-DellModelDrivers.ps1" @syncArgs
 
-          $dismReady = "DriverCache\$env:TARGET_MODEL\DISM_Ready"
-          $infCount = (Get-ChildItem -LiteralPath $dismReady -Filter "*.inf" -File -Recurse).Count
-          if ($infCount -eq 0) {
-            throw "No INF drivers staged in $dismReady!"
+          $dismReady = "$env:GITHUB_WORKSPACE\DriverCache\$env:TARGET_MODEL\DISM_Ready"
+          $subFolders = Get-ChildItem -LiteralPath $dismReady -Directory -ErrorAction SilentlyContinue
+
+          foreach ($folder in $subFolders) {
+            $isAddonFolder = ($folder.Name -match '^99[09]_(SharedAddons|ModelAddon|Addon)$')
+            $includeFolder = switch ($env:DRIVER_SCOPE) {
+              "base-and-addon" { $true }
+              "base-only"      { -not $isAddonFolder }
+              "addon-only"     { $isAddonFolder }
+              default          { $false }
+            }
+
+            if ($includeFolder) {
+              Copy-Item -LiteralPath $folder.FullName -Destination (Join-Path $scopedStagingDir $folder.Name) -Recurse -Force
+            }
           }
-          Write-Host "Verified $infCount x64 INF driver(s) ready for DISM injection."
+
+          $infCount = (Get-ChildItem -LiteralPath $scopedStagingDir -Filter "*.inf" -File -Recurse).Count
+          Write-Host "[Drivers] Staged $infCount x64 INF driver(s) for scope '$env:DRIVER_SCOPE'." -ForegroundColor Green
+
+          if ($env:DRIVER_SCOPE -in @("base-and-addon", "base-only") -and $infCount -eq 0) {
+            throw "No INF drivers staged for scope '$env:DRIVER_SCOPE'!"
+          }
 
       - name: Acquire Windows 11 Base ISO via UUP dump
         shell: pwsh
@@ -113,9 +269,11 @@ jobs:
           if (-not $uupScript) {
             throw "uup-dump-get-windows-iso.ps1 not found in repository!"
           }
-          & $uupScript.FullName -Release "$env:WIN_BUILD" -Edition "$env:WIN_EDITION" -OutputDir "$env:GITHUB_WORKSPACE\BuildWork\ISO_Raw"
+          $editionArg = if ($env:WIN_EDITION_SKU -eq "multi-edition") { "Professional" } else { $env:WIN_EDITION_SKU }
+          Write-Host "Running $($uupScript.Name) for Release '$env:WIN_RELEASE' (Edition SKU: $editionArg)..."
+          & $uupScript.FullName -Release "$env:WIN_RELEASE" -Edition "$editionArg" -OutputDir "$env:GITHUB_WORKSPACE\BuildWork\ISO_Raw"
 
-      - name: Extract ISO, Inject Drivers via DISM, & Stage SetupComplete
+      - name: Extract ISO, Inject Drivers, Software Payloads, & SetupComplete
         shell: pwsh
         run: |
           $rawIso = Get-ChildItem -Path "BuildWork\ISO_Raw" -Filter "*.iso" -Recurse | Select-Object -First 1
@@ -123,10 +281,10 @@ jobs:
             throw "No base ISO produced by UUP dump step."
           }
 
-          $isoRoot = "$env:GITHUB_WORKSPACE\BuildWork\ISO_Root"
-          $mountWim = "$env:GITHUB_WORKSPACE\BuildWork\Mount_WIM"
-          $dismReady = "$env:GITHUB_WORKSPACE\DriverCache\$env:TARGET_MODEL\DISM_Ready"
-          $modelConfig = Get-Content -LiteralPath "Models\$env:TARGET_MODEL\drivers.json" -Raw | ConvertFrom-Json
+          $isoRoot          = "$env:GITHUB_WORKSPACE\BuildWork\ISO_Root"
+          $mountWim         = "$env:GITHUB_WORKSPACE\BuildWork\Mount_WIM"
+          $scopedStagingDir = "$env:GITHUB_WORKSPACE\BuildWork\StagedDrivers"
+          $modelConfig      = Get-Content -LiteralPath "Models\$env:TARGET_MODEL\drivers.json" -Raw | ConvertFrom-Json
 
           New-Item -ItemType Directory -Path $isoRoot, $mountWim -Force | Out-Null
 
@@ -140,7 +298,6 @@ jobs:
             Dismount-DiskImage -ImagePath $rawIso.FullName
           }
 
-          # Remove read-only attributes from copied ISO tree
           Get-ChildItem -LiteralPath $isoRoot -Recurse | ForEach-Object {
             if ($_.Attributes -band [IO.FileAttributes]::ReadOnly) {
               $_.Attributes = $_.Attributes -bxor [IO.FileAttributes]::ReadOnly
@@ -155,65 +312,160 @@ jobs:
             Remove-Item -LiteralPath $installEsd -Force
           }
 
-          # Determine target WIM index for requested edition
           $images = Get-WindowsImage -ImagePath $installWim
-          $targetImg = $images | Where-Object { $_.ImageName -match $env:WIN_EDITION } | Select-Object -First 1
-          if (-not $targetImg) {
-            $targetImg = $images | Select-Object -First 1
+          if ($env:WIN_EDITION_SKU -eq "multi-edition") {
+            $targetImages = $images
           }
-          $wimIndex = $targetImg.ImageIndex
-          Write-Host "Mounting install.wim Index $wimIndex ($($targetImg.ImageName)) ..."
+          else {
+            $match = $images | Where-Object { $_.ImageName -match $env:WIN_EDITION_REGEX } | Select-Object -First 1
+            if (-not $match) {
+              $match = $images | Where-Object { $_.ImageName -match $env:WIN_EDITION_SKU } | Select-Object -First 1
+            }
+            $targetImages = if ($match) { @($match) } else { @($images | Select-Object -First 1) }
+          }
 
-          Mount-WindowsImage -ImagePath $installWim -Index $wimIndex -Path $mountWim
-          try {
-            Write-Host "Injecting staged drivers from $dismReady into offline Windows image..."
-            Add-WindowsDriver -Path $mountWim -Driver $dismReady -Recurse -ForceUnsigned
+          $stagedInfs = Get-ChildItem -LiteralPath $scopedStagingDir -Filter "*.inf" -File -Recurse -ErrorAction SilentlyContinue
 
-            # Stage SetupComplete.cmd + offline driver store copy for legacy/pinned driver enforcement (e.g., OptiPlex 790 MEI)
-            $scriptsDest = Join-Path $mountWim "Windows\Setup\Scripts"
-            $oemDriversDest = Join-Path $scriptsDest "DellDrivers"
-            New-Item -ItemType Directory -Path $oemDriversDest -Force | Out-Null
-            Copy-Item -Path "$dismReady\*" -Destination $oemDriversDest -Recurse -Force
+          foreach ($img in $targetImages) {
+            $wimIndex = $img.ImageIndex
+            Write-Host "Mounting install.wim Index $wimIndex ($($img.ImageName)) ..."
+            Mount-WindowsImage -ImagePath $installWim -Index $wimIndex -Path $mountWim
+            try {
+              if ($env:DRIVER_SCOPE -ne "none" -and $stagedInfs -and $stagedInfs.Count -gt 0) {
+                Write-Host "Injecting $($stagedInfs.Count) driver INF(s) into offline Windows image..."
+                Add-WindowsDriver -Path $mountWim -Driver $scopedStagingDir -Recurse -ForceUnsigned
+              }
 
-            $pinnedIds = @()
-            if ($modelConfig.dupPackages) {
-              foreach ($dup in $modelConfig.dupPackages) {
-                if ($null -ne $dup.PSObject.Properties["pinHardwareIds"] -and $dup.pinHardwareIds) {
-                  $pinnedIds += @($dup.pinHardwareIds)
+              if ($env:INCLUDE_NETFX3 -eq "true") {
+                $sxsDir = Join-Path $isoRoot "sources\sxs"
+                if (Test-Path -LiteralPath $sxsDir) {
+                  Write-Host "Enabling NetFx3 offline from $sxsDir ..."
+                  Enable-WindowsOptionalFeature -Path $mountWim -FeatureName "NetFx3" -All -LimitAccess -Source $sxsDir -ErrorAction SilentlyContinue | Out-Null
                 }
               }
-            }
 
-            $setupCmdLines = @(
-              "@echo off",
-              "echo [SetupComplete] Enforcing Dell driver bindings for $env:TARGET_MODEL...",
-              "pnputil.exe /add-driver `"%WINDIR%\Setup\Scripts\DellDrivers\*.inf`" /subdirs /install"
-            )
-
-            if ($pinnedIds.Count -gt 0) {
-              $setupCmdLines += "reg add `"HKLM\SOFTWARE\Policies\Microsoft\Windows\DeviceInstall\Restrictions`" /v DenyDeviceIDs /t REG_DWORD /d 1 /f"
-              $setupCmdLines += "reg add `"HKLM\SOFTWARE\Policies\Microsoft\Windows\DeviceInstall\Restrictions`" /v DenyDeviceIDsRetroactive /t REG_DWORD /d 0 /f"
-              $idx = 1
-              foreach ($hid in ($pinnedIds | Select-Object -Unique)) {
-                $setupCmdLines += "reg add `"HKLM\SOFTWARE\Policies\Microsoft\Windows\DeviceInstall\Restrictions\DenyDeviceIDs`" /v $idx /t REG_SZ /d `"$hid`" /f"
-                $idx++
+              $codecsSrc = Join-Path $env:GITHUB_WORKSPACE "Codecs"
+              if ($env:INSTALL_CODECS -eq "true" -and (Test-Path -LiteralPath $codecsSrc)) {
+                $appxPkgs = Get-ChildItem -LiteralPath $codecsSrc -Include "*.appx","*.appxbundle","*.msix","*.msixbundle" -File -Recurse
+                foreach ($pkg in $appxPkgs) {
+                  Write-Host "Provisioning offline codec package: $($pkg.Name)"
+                  $licFile = Get-ChildItem -LiteralPath $pkg.DirectoryName -Filter "*License*.xml" -File | Select-Object -First 1
+                  if ($licFile) {
+                    Add-AppxProvisionedPackage -Path $mountWim -PackagePath $pkg.FullName -LicensePath $licFile.FullName -ErrorAction SilentlyContinue | Out-Null
+                  }
+                  else {
+                    Add-AppxProvisionedPackage -Path $mountWim -PackagePath $pkg.FullName -SkipLicense -ErrorAction SilentlyContinue | Out-Null
+                  }
+                }
               }
+
+              $scriptsDest = Join-Path $mountWim "Windows\Setup\Scripts"
+              New-Item -ItemType Directory -Path $scriptsDest -Force | Out-Null
+
+              $setupCmdLines = @(
+                "@echo off",
+                "setlocal EnableDelayedExpansion",
+                "echo [SetupComplete] Workflow v$env:WORKFLOW_VERSION | Model: $env:TARGET_MODEL | Scope: $env:DRIVER_SCOPE"
+              )
+
+              if ($env:DRIVER_SCOPE -ne "none" -and $stagedInfs -and $stagedInfs.Count -gt 0) {
+                $oemDriversDest = Join-Path $scriptsDest "DellDrivers"
+                New-Item -ItemType Directory -Path $oemDriversDest -Force | Out-Null
+                Copy-Item -Path "$scopedStagingDir\*" -Destination $oemDriversDest -Recurse -Force
+                $setupCmdLines += "echo [SetupComplete] Binding staged Dell/Addon drivers via pnputil..."
+                $setupCmdLines += "pnputil.exe /add-driver `"%WINDIR%\Setup\Scripts\DellDrivers\*.inf`" /subdirs /install"
+              }
+
+              $pinnedIds = @()
+              if ($env:DRIVER_SCOPE -in @("base-and-addon", "base-only") -and $modelConfig.dupPackages) {
+                foreach ($dup in $modelConfig.dupPackages) {
+                  if ($null -ne $dup.PSObject.Properties["pinHardwareIds"] -and $dup.pinHardwareIds) {
+                    $pinnedIds += @($dup.pinHardwareIds)
+                  }
+                }
+              }
+
+              if ($pinnedIds.Count -gt 0) {
+                $setupCmdLines += "echo [SetupComplete] Locking legacy Hardware IDs against Windows Update overwrite..."
+                $setupCmdLines += "reg add `"HKLM\SOFTWARE\Policies\Microsoft\Windows\DeviceInstall\Restrictions`" /v DenyDeviceIDs /t REG_DWORD /d 1 /f"
+                $setupCmdLines += "reg add `"HKLM\SOFTWARE\Policies\Microsoft\Windows\DeviceInstall\Restrictions`" /v DenyDeviceIDsRetroactive /t REG_DWORD /d 0 /f"
+                $idx = 1
+                foreach ($hid in ($pinnedIds | Select-Object -Unique)) {
+                  $setupCmdLines += "reg add `"HKLM\SOFTWARE\Policies\Microsoft\Windows\DeviceInstall\Restrictions\DenyDeviceIDs`" /v $idx /t REG_SZ /d `"$hid`" /f"
+                  $idx++
+                }
+              }
+
+              $appsSrc = Join-Path $env:GITHUB_WORKSPACE "Apps"
+              if ($env:INSTALL_APPS -eq "true" -and (Test-Path -LiteralPath $appsSrc)) {
+                $appsDest = Join-Path $scriptsDest "Apps"
+                New-Item -ItemType Directory -Path $appsDest -Force | Out-Null
+                Copy-Item -Path "$appsSrc\*" -Destination $appsDest -Recurse -Force
+                $setupCmdLines += "if exist `"%WINDIR%\Setup\Scripts\Apps\Install-Apps.ps1`" ("
+                $setupCmdLines += "  echo [SetupComplete] Running Install-Apps.ps1..."
+                $setupCmdLines += "  powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"%WINDIR%\Setup\Scripts\Apps\Install-Apps.ps1`""
+                $setupCmdLines += ")"
+              }
+
+              if ($env:INSTALL_CODECS -eq "true" -and (Test-Path -LiteralPath $codecsSrc)) {
+                $codecsDest = Join-Path $scriptsDest "Codecs"
+                New-Item -ItemType Directory -Path $codecsDest -Force | Out-Null
+                Copy-Item -Path "$codecsSrc\*" -Destination $codecsDest -Recurse -Force
+                $setupCmdLines += "if exist `"%WINDIR%\Setup\Scripts\Codecs\Install-Codecs.ps1`" ("
+                $setupCmdLines += "  echo [SetupComplete] Running Install-Codecs.ps1..."
+                $setupCmdLines += "  powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"%WINDIR%\Setup\Scripts\Codecs\Install-Codecs.ps1`""
+                $setupCmdLines += ")"
+              }
+
+              $officeSrc = Join-Path $env:GITHUB_WORKSPACE "Office"
+              if ($env:INSTALL_OFFICE -eq "true" -and (Test-Path -LiteralPath $officeSrc)) {
+                $officeDest = Join-Path $scriptsDest "Office"
+                New-Item -ItemType Directory -Path $officeDest -Force | Out-Null
+                Copy-Item -Path "$officeSrc\*" -Destination $officeDest -Recurse -Force
+                $setupCmdLines += "if exist `"%WINDIR%\Setup\Scripts\Office\Install-Office.ps1`" ("
+                $setupCmdLines += "  echo [SetupComplete] Running Install-Office.ps1..."
+                $setupCmdLines += "  powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"%WINDIR%\Setup\Scripts\Office\Install-Office.ps1`""
+                $setupCmdLines += ") else if exist `"%WINDIR%\Setup\Scripts\Office\setup.exe`" ("
+                $setupCmdLines += "  echo [SetupComplete] Installing Microsoft Office via ODT..."
+                $setupCmdLines += "  `"%WINDIR%\Setup\Scripts\Office\setup.exe`" /configure `"%WINDIR%\Setup\Scripts\Office\Configuration.xml`""
+                $setupCmdLines += ")"
+              }
+
+              $setupCmdLines += "echo [SetupComplete] Completed."
+              $setupCmdPath = Join-Path $scriptsDest "SetupComplete.cmd"
+              $setupCmdLines -join "`r`n" | Set-Content -LiteralPath $setupCmdPath -Encoding ASCII
             }
-
-            $setupCmdPath = Join-Path $scriptsDest "SetupComplete.cmd"
-            $setupCmdLines -join "`r`n" | Set-Content -LiteralPath $setupCmdPath -Encoding ASCII
-          }
-          finally {
-            Dismount-WindowsImage -Path $mountWim -Save
+            finally {
+              Dismount-WindowsImage -Path $mountWim -Save
+            }
           }
 
-          # Also inject boot-critical storage/chipset drivers into boot.wim index 2 (Windows Setup)
           $bootWim = Join-Path $isoRoot "sources\boot.wim"
           if (Test-Path -LiteralPath $bootWim) {
-            Write-Host "Injecting drivers into boot.wim (Index 2)..."
+            Write-Host "Mounting boot.wim (Index 2)..."
             Mount-WindowsImage -ImagePath $bootWim -Index 2 -Path $mountWim
             try {
-              Add-WindowsDriver -Path $mountWim -Driver $dismReady -Recurse -ForceUnsigned -ErrorAction SilentlyContinue
+              if ($env:DRIVER_SCOPE -ne "none" -and $stagedInfs -and $stagedInfs.Count -gt 0) {
+                Write-Host "Injecting staged drivers into boot.wim..."
+                Add-WindowsDriver -Path $mountWim -Driver $scopedStagingDir -Recurse -ForceUnsigned -ErrorAction SilentlyContinue
+              }
+
+              if ($env:BYPASS_WIN11_CHECKS -eq "true") {
+                Write-Host "Injecting Windows 11 TPM/CPU/RAM/SecureBoot LabConfig bypass keys into boot.wim..."
+                $sysHive = Join-Path $mountWim "Windows\System32\config\SYSTEM"
+                reg load HKLM\WINPE_SYS "$sysHive" | Out-Null
+                try {
+                  reg add "HKLM\WINPE_SYS\Setup\LabConfig" /v BypassTPMCheck /t REG_DWORD /d 1 /f | Out-Null
+                  reg add "HKLM\WINPE_SYS\Setup\LabConfig" /v BypassSecureBootCheck /t REG_DWORD /d 1 /f | Out-Null
+                  reg add "HKLM\WINPE_SYS\Setup\LabConfig" /v BypassRAMCheck /t REG_DWORD /d 1 /f | Out-Null
+                  reg add "HKLM\WINPE_SYS\Setup\LabConfig" /v BypassCPUCheck /t REG_DWORD /d 1 /f | Out-Null
+                  reg add "HKLM\WINPE_SYS\Setup\LabConfig" /v BypassStorageCheck /t REG_DWORD /d 1 /f | Out-Null
+                }
+                finally {
+                  [gc]::Collect()
+                  reg unload HKLM\WINPE_SYS | Out-Null
+                }
+              }
             }
             finally {
               Dismount-WindowsImage -Path $mountWim -Save
@@ -233,7 +485,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Path "BuildWork\Output" -Force | Out-Null
           $isoRoot = "$env:GITHUB_WORKSPACE\BuildWork\ISO_Root"
-          $outIso = "$env:GITHUB_WORKSPACE\BuildWork\Output\Win11_${env:WIN_BUILD}_${env:TARGET_MODEL}.iso"
+          $outIso = "$env:GITHUB_WORKSPACE\BuildWork\Output\Win11_${env:WIN_BUILD_LABEL}_${env:WIN_EDITION_SLUG}_${env:TARGET_MODEL}_${env:DRIVER_SCOPE}.iso"
           $etfsBoot = Join-Path $isoRoot "boot\etfsboot.com"
           $efisysBoot = Join-Path $isoRoot "efi\microsoft\boot\efisys.bin"
 
@@ -248,7 +500,7 @@ jobs:
       - name: Upload Built ISO & Driver Manifest Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Win11-${{ github.event.inputs.dell_model }}-${{ github.event.inputs.windows_build }}
+          name: Win11-${{ github.event.inputs.dell_model }}-${env:WIN_EDITION_SLUG}-${{ github.event.inputs.driver_scope }}-${env:WIN_BUILD_LABEL}
           path: |
             BuildWork\Output\*.iso
             BuildWork\Output\*.sha256

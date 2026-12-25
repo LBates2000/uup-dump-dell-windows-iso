@@ -2,6 +2,9 @@
 .SYNOPSIS
     Installs enabled offline installers and winget packages defined in Apps\apps.json
     during Windows SetupComplete post-install provisioning.
+.NOTES
+    File: Apps\Install-Apps.ps1
+    Version: 2026.12.24.6
 #>
 
 [CmdletBinding()]
@@ -12,11 +15,13 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Continue"
+$ScriptVersion = "2026.12.24.6"
 
 $LogFile = Join-Path $env:WINDIR "Temp\Install-Apps.log"
 Start-Transcript -Path $LogFile -Append | Out-Null
 
 try {
+    Write-Host "[Install-Apps v$ScriptVersion] Starting..." -ForegroundColor Cyan
     $manifestPath = Join-Path $AppsDir "apps.json"
     if (-not (Test-Path -LiteralPath $manifestPath)) {
         Write-Warning "[Install-Apps] Manifest not found at $manifestPath"
@@ -25,7 +30,6 @@ try {
 
     $config = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
 
-    # 1. Run local offline installers first (works without internet access)
     $offlineDir = Join-Path $AppsDir "OfflineInstallers"
     if ($config.offlineInstallers -and (Test-Path -LiteralPath $offlineDir)) {
         foreach ($item in $config.offlineInstallers) {
@@ -50,7 +54,6 @@ try {
         }
     }
 
-    # 2. Run Winget packages if winget is available and network is reachable
     $enabledWinget = @($config.wingetApps | Where-Object { [bool]$_.enabled })
     if ($enabledWinget.Count -gt 0) {
         $wingetCmd = Get-Command winget.exe -ErrorAction SilentlyContinue

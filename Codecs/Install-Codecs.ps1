@@ -2,6 +2,9 @@
 .SYNOPSIS
     Installs any remaining runtime codec Appx/MSIX bundles, ordered OEM EXE keys (such as Dolby Atmos OEM Access Key),
     and optional Microsoft Store / winget fallback codec packages during SetupComplete.
+.NOTES
+    File: Codecs\Install-Codecs.ps1
+    Version: 2026.12.24.6
 #>
 
 [CmdletBinding()]
@@ -12,15 +15,16 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Continue"
+$ScriptVersion = "2026.12.24.6"
 
 $LogFile = Join-Path $env:WINDIR "Temp\Install-Codecs.log"
 Start-Transcript -Path $LogFile -Append | Out-Null
 
 try {
+    Write-Host "[Install-Codecs v$ScriptVersion] Starting..." -ForegroundColor Cyan
     $manifestPath = Join-Path $CodecsDir "codecs.json"
     $packagesDir  = Join-Path $CodecsDir "Packages"
 
-    # 1. Ensure all local Appx / MSIX bundles in Codecs\Packages\ are provisioned for all users
     if (Test-Path -LiteralPath $packagesDir) {
         $bundles = Get-ChildItem -LiteralPath $packagesDir -Include "*.appx","*.appxbundle","*.msix","*.msixbundle" -File -Recurse
         foreach ($b in $bundles) {
@@ -38,7 +42,6 @@ try {
     if (Test-Path -LiteralPath $manifestPath) {
         $config = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
 
-        # 2. Run ordered OEM EXE installers (e.g., Dolby Atmos OEM Access Key after MSIX bundle)
         if ($config.orderedExeInstallers -and (Test-Path -LiteralPath $packagesDir)) {
             foreach ($exe in $config.orderedExeInstallers) {
                 if (-not [bool]$exe.enabled) { continue }
@@ -54,7 +57,6 @@ try {
             }
         }
 
-        # 3. Optional online Store/winget fallback if enabled
         if ([bool]$config.enableOnlineStoreFallback -and $config.offlineAppxPackages) {
             $wingetCmd = Get-Command winget.exe -ErrorAction SilentlyContinue
             if ($wingetCmd) {
