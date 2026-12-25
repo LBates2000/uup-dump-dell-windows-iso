@@ -1,6 +1,6 @@
 # ==============================================================================
 # File: .github/workflows/build.yml
-# Version: 2026.12.24.9
+# Version: 2026.12.25.1
 # Updated: 2026-12-25
 # ==============================================================================
 name: Build Windows 11 ISO with Dell Drivers
@@ -278,14 +278,33 @@ jobs:
       - name: Acquire Windows 11 Base ISO via UUP dump
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Path "BuildWork\ISO_Raw" -Force | Out-Null
+          $ErrorActionPreference = "Stop"
+          $rawDir   = "$env:GITHUB_WORKSPACE\BuildWork\ISO_Raw"
+          $emptyDir = "$env:GITHUB_WORKSPACE\BuildWork\EmptyUupHooks"
+          New-Item -ItemType Directory -Path $rawDir, $emptyDir -Force | Out-Null
+
           $uupScript = Get-ChildItem -Path "." -Filter "uup-dump-get-windows-iso.ps1" -Recurse | Select-Object -First 1
           if (-not $uupScript) {
             throw "uup-dump-get-windows-iso.ps1 not found in repository!"
           }
-          $editionArg = if ($env:WIN_EDITION_SKU -eq "multi-edition") { "Professional" } else { $env:WIN_EDITION_SKU }
-          Write-Host "Running $($uupScript.Name) for Release '$env:WIN_RELEASE' (Edition SKU: $editionArg)..."
-          & $uupScript.FullName -Release "$env:WIN_RELEASE" -Edition "$editionArg" -OutputDir "$env:GITHUB_WORKSPACE\BuildWork\ISO_Raw"
+          $editionArg = switch ("$env:WIN_EDITION_SKU".Trim()) {
+            "Core"                    { "Core" }
+            "Professional"            { "Professional" }
+            "ProfessionalWorkstation" { "ProfessionalWorkstation" }
+            "Enterprise"              { "Enterprise" }
+            default                   { "Professional" }
+          }
+          Write-Host "Running $($uupScript.Name) (Edition: $editionArg -> $rawDir)..."
+          & $uupScript.FullName `
+            -WindowsTargetName "windows-11" `
+            -DestinationDirectory $rawDir `
+            -Architecture "x64" `
+            -Edition "$editionArg" `
+            -IncludeApps $false `
+            -DriversDir $emptyDir `
+            -SetupScriptsDir $emptyDir `
+            -IsoExtraDir $emptyDir `
+            -InstallOffice $false
 
       - name: Extract ISO, Inject Drivers, Software Payloads, & SetupComplete
         shell: pwsh
