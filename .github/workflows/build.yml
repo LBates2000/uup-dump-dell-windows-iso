@@ -1,6 +1,6 @@
 # ==============================================================================
 # File: .github/workflows/build.yml
-# Version: 2026.12.24.6
+# Version: 2026.12.24.8
 # Updated: 2026-12-24
 # ==============================================================================
 name: Build Windows 11 ISO with Dell Drivers
@@ -85,7 +85,7 @@ on:
         type: boolean
 
 env:
-  WORKFLOW_VERSION: '2026.12.24.6'
+  WORKFLOW_VERSION: '2026.12.24.8'
   TARGET_MODEL: ${{ github.event.inputs.dell_model }}
   DRIVER_SCOPE: ${{ github.event.inputs.driver_scope }}
   WIN_BUILD_INPUT: ${{ github.event.inputs.windows_build }}
@@ -104,7 +104,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Map Windows Edition SKU & Verify Prerequisites
         shell: pwsh
@@ -204,7 +204,7 @@ jobs:
 
       - name: Restore Dell DriverCache
         if: ${{ github.event.inputs.driver_scope != 'none' }}
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: |
             DriverCache\_Catalog
@@ -377,7 +377,7 @@ jobs:
               }
 
               $pinnedIds = @()
-              if ($env:DRIVER_SCOPE -in @("base-and-addon", "base-only") -and $modelConfig.dupPackages) {
+              if ($env:DRIVER_SCOPE -in @("base-and-addon", "base-only") -and $null -ne $modelConfig.PSObject.Properties["dupPackages"] -and $modelConfig.dupPackages) {
                 foreach ($dup in $modelConfig.dupPackages) {
                   if ($null -ne $dup.PSObject.Properties["pinHardwareIds"] -and $dup.pinHardwareIds) {
                     $pinnedIds += @($dup.pinHardwareIds)
@@ -498,7 +498,7 @@ jobs:
           Write-Host "Built ISO: $outIso (SHA256: $hash)"
 
       - name: Upload Built ISO & Driver Manifest Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Win11-${{ github.event.inputs.dell_model }}-${env:WIN_EDITION_SLUG}-${{ github.event.inputs.driver_scope }}-${env:WIN_BUILD_LABEL}
           path: |

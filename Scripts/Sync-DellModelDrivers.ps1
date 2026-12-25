@@ -5,7 +5,7 @@
 
 .NOTES
     File: Scripts\Sync-DellModelDrivers.ps1
-    Version: 2026.12.24.7
+    Version: 2026.12.24.8
     Updated: 2026-12-24
 #>
 
@@ -29,7 +29,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$ScriptVersion = "2026.12.24.7"
+$ScriptVersion = "2026.12.24.8"
 Write-Host "==================================================================" -ForegroundColor Cyan
 Write-Host " Script File Version : Scripts\Sync-DellModelDrivers.ps1 v$ScriptVersion" -ForegroundColor Cyan
 Write-Host "==================================================================" -ForegroundColor Cyan
@@ -60,8 +60,29 @@ foreach ($dir in @($CatalogCacheDir, $SharedAddonsDir, $DownloadsDir, $Extracted
     }
 }
 
-Write-Host "=== Sync-DellModelDrivers: $($ModelConfig.displayName) [$DellModel] ===" -ForegroundColor Cyan
-if (-not [bool]$ModelConfig.officialWin11Support) {
+$displayName = if ($null -ne $ModelConfig.PSObject.Properties["displayName"] -and -not [string]::IsNullOrWhiteSpace($ModelConfig.displayName)) {
+    $ModelConfig.displayName
+}
+elseif ($null -ne $ModelConfig.PSObject.Properties["modelName"] -and -not [string]::IsNullOrWhiteSpace($ModelConfig.modelName)) {
+    $ModelConfig.modelName
+}
+else {
+    $DellModel
+}
+
+$officialWin11 = $false
+if ($null -ne $ModelConfig.PSObject.Properties["officialWin11Support"]) {
+    $officialWin11 = [bool]$ModelConfig.officialWin11Support
+}
+elseif ($null -ne $ModelConfig.PSObject.Properties["windows11Supported"]) {
+    $officialWin11 = [bool]$ModelConfig.windows11Supported
+}
+else {
+    $officialWin11 = ($DellModel -eq "precision-3630")
+}
+
+Write-Host "=== Sync-DellModelDrivers: $displayName [$DellModel] ===" -ForegroundColor Cyan
+if (-not $officialWin11) {
     Write-Warning "Dell does not officially support Windows 11 on $DellModel; staging legacy/Win10 x64 drivers for bypass slipstreaming."
 }
 
@@ -86,7 +107,6 @@ function Get-CatalogXmlDocument {
 
     if (-not (Test-Path -LiteralPath $xmlPath)) {
         Write-Host "[Catalog] Expanding CatalogPC.cab -> CatalogPC.xml ..." -ForegroundColor Yellow
-        # Explicitly pass destination file path ($xmlPath) rather than directory path so expand.exe never tries to overwrite CatalogPC.cab onto itself
         $proc = Start-Process -FilePath "expand.exe" -ArgumentList @("`"$cabPath`"", "`"$xmlPath`"") -Wait -NoNewWindow -PassThru
         if ($proc.ExitCode -ne 0 -or (-not (Test-Path -LiteralPath $xmlPath))) {
             throw "Failed to expand CatalogPC.cab -> $xmlPath (ExitCode: $($proc.ExitCode))"
@@ -329,22 +349,51 @@ $ResolvedPackages = @()
 
 if ($null -ne $ModelConfig.PSObject.Properties["baselineCab"] -and $null -ne $ModelConfig.baselineCab) {
     $cab = $ModelConfig.baselineCab
-    $meta = Resolve-DellDriverUrl -CatalogXml $CatalogXml -DellDriverId $cab.dellDriverId -FallbackRelativePath $cab.fallbackRelativePath
+    $cabId = if ($null -ne $cab.PSObject.Properties["dellDriverId"]) { $cab.dellDriverId } else { $cab.id }
+    $cabFallback = if ($null -ne $cab.PSObject.Properties["fallbackRelativePath"]) { $cab.fallbackRelativePath } else { "" }
+    $cabTargetOs = if ($null -ne $cab.PSObject.Properties["targetOs"]) { $cab.targetOs } else { "Windows10" }
+
+    $meta = Resolve-DellDriverUrl -CatalogXml $CatalogXml -DellDriverId $cabId -FallbackRelativePath $cabFallback
     $meta | Add-Member -NotePropertyName "Role" -NotePropertyValue "BaselineCAB"
-    $meta | Add-Member -NotePropertyName "TargetOs" -NotePropertyValue $cab.targetOs
+    $meta | Add-Member -NotePropertyName "TargetOs" -NotePropertyValue $cabTargetOs
     $meta | Add-Member -NotePropertyName "PinHardwareIds" -NotePropertyValue @()
     $ResolvedPackages += $meta
 }
 
 if ($null -ne $ModelConfig.PSObject.Properties["dupPackages"] -and $null -ne $ModelConfig.dupPackages) {
     foreach ($dup in $ModelConfig.dupPackages) {
+        $dupId    = if ($null -ne $dup.PSObject.Properties["dellDriverId"]) { $dup.dellDriverId } else { $dup.id }
         $fallback = if ($null -ne $dup.PSObject.Properties["fallbackRelativePath"]) { $dup.fallbackRelativePath } else { "" }
         $pins     = if ($null -ne $dup.PSObject.Properties["pinHardwareIds"]) { @($dup.pinHardwareIds) } else { @() }
-        $meta = Resolve-DellDriverUrl -CatalogXml $CatalogXml -DellDriverId $dup.dellDriverId -FallbackRelativePath $fallback
+        $targetOs = if ($null -ne $dup.PSObject.Properties["targetOs"]) { $dup.targetOs } else { "Windows10" }
+
+        $meta = Resolve-DellDriverUrl -CatalogXml $CatalogXml -DellDriverId $dupId -FallbackRelativePath $fallback
         $meta | Add-Member -NotePropertyName "Role" -NotePropertyValue "DUP"
-        $meta | Add-Member -NotePropertyName "TargetOs" -NotePropertyValue $dup.targetOs
+        $meta | Add-Member -NotePropertyName "TargetOs" -NotePropertyValue $targetOs
         $meta | Add-Member -NotePropertyName "PinHardwareIds" -NotePropertyValue $pins
         $ResolvedPackages += $meta
+    }
+}
+
+# Support alternate unified "packages" or "drivers" array schema if present in drivers.json
+foreach ($altProp in @("packages", "drivers")) {
+    if ($null -ne $ModelConfig.PSObject.Properties[$altProp] -and $null -ne $ModelConfig.$altProp) {
+        foreach ($pkgItem in $ModelConfig.$altProp) {
+            $pkgId = if ($null -ne $pkgItem.PSObject.Properties["dellDriverId"]) { $pkgItem.dellDriverId } elseif ($null -ne $pkgItem.PSObject.Properties["id"]) { $pkgItem.id } else { "" }
+            if ([string]::IsNullOrWhiteSpace($pkgId)) { continue }
+            if ($ResolvedPackages | Where-Object { $_.DellDriverId -eq $pkgId }) { continue }
+
+            $fallback = if ($null -ne $pkgItem.PSObject.Properties["fallbackRelativePath"]) { $pkgItem.fallbackRelativePath } else { "" }
+            $pins     = if ($null -ne $pkgItem.PSObject.Properties["pinHardwareIds"]) { @($pkgItem.pinHardwareIds) } else { @() }
+            $targetOs = if ($null -ne $pkgItem.PSObject.Properties["targetOs"]) { $pkgItem.targetOs } else { "Windows10" }
+            $role     = if ($null -ne $pkgItem.PSObject.Properties["role"]) { $pkgItem.role } else { "Package" }
+
+            $meta = Resolve-DellDriverUrl -CatalogXml $CatalogXml -DellDriverId $pkgId -FallbackRelativePath $fallback
+            $meta | Add-Member -NotePropertyName "Role" -NotePropertyValue $role
+            $meta | Add-Member -NotePropertyName "TargetOs" -NotePropertyValue $targetOs
+            $meta | Add-Member -NotePropertyName "PinHardwareIds" -NotePropertyValue $pins
+            $ResolvedPackages += $meta
+        }
     }
 }
 
@@ -442,8 +491,13 @@ foreach ($rec in $AllInfRecords) {
 }
 
 # 6. Merge shared add-ons (_SharedAddons) and model-scoped add-ons (DriverCache\<DellModel>\Addon)
+$includeShared = $true
+if ($null -ne $ModelConfig.PSObject.Properties["includeSharedAddons"]) {
+    $includeShared = [bool]$ModelConfig.includeSharedAddons
+}
+
 $AddonSources = @()
-if ([bool]$ModelConfig.includeSharedAddons -and (Test-Path -LiteralPath $SharedAddonsDir)) {
+if ($includeShared -and (Test-Path -LiteralPath $SharedAddonsDir)) {
     $AddonSources += [PSCustomObject]@{ Scope = "SharedAddon"; Path = $SharedAddonsDir; Prefix = "990_SharedAddons" }
 }
 if (Test-Path -LiteralPath $AddonStagingDir) {
