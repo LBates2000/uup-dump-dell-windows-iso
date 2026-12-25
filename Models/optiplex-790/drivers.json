@@ -3,7 +3,7 @@
   "displayName": "Dell OptiPlex 790 (MT / DT / SFF / USFF)",
   "systemId": "04AD",
   "dellWindows11Support": false,
-  "windows11Notes": "Not supported by Dell for Windows 11 (2nd Gen Intel Core). Uses Win7 A09 CAB (GTMXV) + Win8/8.1 x64 DUPs + companion Win7 OEM INFs with pinned MEI/AMT7 driver (MPGY4).",
+  "windows11Notes": "Not supported by Dell for Windows 11 (2nd Gen Intel Core). Uses Win7 A09 CAB (GTMXV) + Win8/8.1 x64 DUPs + Win10 RST DUP + companion Win7 OEM INFs with pinned MEI/AMT7 driver (MPGY4).",
   "catalogId": "35da9f56-3f31-4b6e-9cd7-7b89c3cfacdc",
   "cabPacks": [
     {
@@ -65,10 +65,22 @@
     },
     {
       "dellDriverId": "NGH46",
-      "description": "Intel Identity Protection Technology Driver (Windows 8/8.1 x64)",
+      "description": "Intel Identity Protection Technology Driver (Executed via SetupComplete.cmd)",
       "fallbackRelativePath": "FOLDER00705710M/3/Chipset_Driver_NGH46_WN_1.2.27.0_A05.EXE",
       "os": "Win8.1",
       "arch": "x64",
+      "installMode": "setupComplete",
+      "silentArgs": "/s",
+      "required": true
+    },
+    {
+      "dellDriverId": "3H23X",
+      "description": "Intel Rapid Storage Technology Driver (Executed via SetupComplete.cmd)",
+      "fallbackRelativePath": "FOLDER79680M/1/SATA_DRVR_WIN_R291722.EXE",
+      "os": "Win10",
+      "arch": "x64",
+      "installMode": "setupComplete",
+      "silentArgs": "/s",
       "required": true
     }
   ],
@@ -83,4 +95,3 @@
     "notes": "Place model-specific add-ons in DriverCache\\optiplex-790\\Addon\\ and fleet-wide add-ons in DriverCache\\_SharedAddons\\"
   }
 }
-git

@@ -388,7 +388,15 @@ jobs:
                 Copy-Item -Path "$scopedStagingDir\*" -Destination $oemDriversDest -Recurse -Force
                 $setupCmdLines += "echo [SetupComplete] Binding staged Dell/Addon drivers via pnputil..."
                 $setupCmdLines += "pnputil.exe /add-driver `"%WINDIR%\Setup\Scripts\DellDrivers\*.inf`" /subdirs /install"
-              }
+                $scInstallersSrc = Join-Path $scopedStagingDir "995_SetupCompleteInstallers\installers.json"
+                  if ($env:DRIVER_SCOPE -in @("base-and-addon", "base-only") -and (Test-Path -LiteralPath $scInstallersSrc)) {
+                    $scItems = @(Get-Content -LiteralPath $scInstallersSrc -Raw | ConvertFrom-Json)
+                    foreach ($scItem in $scItems) {
+                      $setupCmdLines += "echo [SetupComplete] Running Dell DUP installer $($scItem.DellDriverId) ($($scItem.FileName))..."
+                      $setupCmdLines += "`"%WINDIR%\Setup\Scripts\DellDrivers\995_SetupCompleteInstallers\$($scItem.FileName)`" $($scItem.SilentArgs)"
+                    }
+                  }
+                }
 
               $pinnedIds = @()
               if ($env:DRIVER_SCOPE -in @("base-and-addon", "base-only") -and $null -ne $modelConfig.PSObject.Properties["dupPackages"] -and $modelConfig.dupPackages) {
