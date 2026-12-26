@@ -5,7 +5,7 @@
 
 .NOTES
     File: Scripts\Sync-DellModelDrivers.ps1
-    Version: 2026.12.25.8
+    Version: 2026.12.25.9
     Updated: 2026-12-24
 #>
 
@@ -32,10 +32,32 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$ScriptVersion = "2026.12.25.8"
+$ScriptVersion = "2026.12.25.9"
 Write-Host "==================================================================" -ForegroundColor Cyan
 Write-Host " Script File Version : Scripts\Sync-DellModelDrivers.ps1 v$ScriptVersion" -ForegroundColor Cyan
 Write-Host "==================================================================" -ForegroundColor Cyan
+
+$TotalStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+$StageTimings = [System.Collections.Generic.List[PSCustomObject]]::new()
+function Measure-SyncStage {
+    param([string]$Name, [System.Diagnostics.Stopwatch]$Sw)
+    $Sw.Stop()
+    $script:StageTimings.Add([PSCustomObject]@{
+        Stage   = $Name
+        Elapsed = "{0:mm\:ss\.ff}" -f $Sw.Elapsed
+        Seconds = [math]::Round($Sw.Elapsed.TotalSeconds, 2)
+    })
+}
+function Write-SyncTimingSummary {
+    $TotalStopwatch.Stop()
+    $script:StageTimings.Add([PSCustomObject]@{
+        Stage   = "TOTAL"
+        Elapsed = "{0:mm\:ss\.ff}" -f $TotalStopwatch.Elapsed
+        Seconds = [math]::Round($TotalStopwatch.Elapsed.TotalSeconds, 2)
+    })
+    Write-Host "`n--- Sync-DellModelDrivers Timing Breakdown ($DellModel) ---" -ForegroundColor Cyan
+    $script:StageTimings | Format-Table -AutoSize
+}
 
 $ModelsDir        = Join-Path $RepoRoot "Models"
 $DriverCacheRoot  = Join-Path $RepoRoot "DriverCache"
@@ -420,6 +442,7 @@ foreach ($altProp in @("packages", "drivers")) {
 }
 
 # Pre-flight HTTP HEAD verification & remote fingerprint capture
+Measure-SyncStage "1. Catalog Load" $sw; $sw = [System.Diagnostics.Stopwatch]::StartNew()
 Write-Host "[Pre-Flight] Verifying $($ResolvedPackages.Count) package URL(s) via HTTP HEAD ..." -ForegroundColor Yellow
 $ConfigSha256 = (Get-FileHash -LiteralPath $ModelConfigPath -Algorithm SHA256).Hash
 $RemoteState = @()
@@ -442,8 +465,9 @@ foreach ($pkg in $ResolvedPackages) {
     }
 }
 
+Measure-SyncStage "2. Pre-Flight HEAD" $sw
 if ($ValidateOnly) {
-    Write-Host "=== -ValidateOnly passed for $DellModel ($($ResolvedPackages.Count) package(s)) ===" -ForegroundColor Green
+    Write-Host "=== -ValidateOnly passed for $DellModel ($($ResolvedPackages.Count) package(s)) ===" -ForegroundColor Green; Write-SyncTimingSummary
     exit 0
 }
 
@@ -456,7 +480,7 @@ if (-not $ForceRefresh -and -not $DownloadOnly -and $dismHasItems -and (Test-Pat
         $savedFingerprint   = (@{ configSha256 = $cachedState.configSha256; packages = @($cachedState.packages) } | ConvertTo-Json -Depth 6 -Compress)
 
         if ($currentFingerprint -eq $savedFingerprint) {
-            Write-Host "=== [Cache Valid] $DellModel matches driver_hashes.json; skipping download & extraction ===" -ForegroundColor Green
+            Write-Host "=== [Cache Valid] $DellModel matches driver_hashes.json; skipping download & extraction ===" -ForegroundColor Green; Write-SyncTimingSummary
             exit 0
         }
     }
@@ -474,6 +498,7 @@ if ($WhatIfPreference) {
     exit 0
 }
 
+$sw = [System.Diagnostics.Stopwatch]::StartNew()
 # 2. Download & verify all packages
 $DownloadedItems = @()
 foreach ($pkg in $ResolvedPackages) {
@@ -499,6 +524,7 @@ foreach ($item in ($DownloadedItems | Where-Object { $_.Role -ne "SetupCompleteE
     }
 }
 
+Measure-SyncStage "4. 7za Selective Extract" $sw; $sw = [System.Diagnostics.Stopwatch]::StartNew()
 # 4. Scan all extracted INFs and deduplicate by PnP Hardware ID (pinned packages win first, then newest DriverVer)
 $PinnedHwIdOwner = @{}
 foreach ($pkg in $ResolvedPackages) {
@@ -555,6 +581,7 @@ foreach ($winner in $BestByHwId.Values) {
     [void]$WinningInfDirs.Add($winner.InfDir)
 }
 
+Measure-SyncStage "5. INF Scan & Dedupe" $sw; $sw = [System.Diagnostics.Stopwatch]::StartNew()
 # 5. Rebuild DISM_Ready and Superseded_Old cleanly
 foreach ($cleanDir in @($DismReadyDir, $SupersededDir)) {
     Get-ChildItem -LiteralPath $cleanDir -Force | Remove-Item -Recurse -Force
@@ -673,7 +700,6 @@ foreach ($cleanupDir in @($DownloadsDir, $ExtractedDir)) {
     }
 }
 Write-Host "[Cleanup] Saved driver_hashes.json and purged transient Downloads/ & Extracted/ folders." -ForegroundColor DarkGray
-Write-Host "=== Completed Sync for $DellModel | DISM_Ready INFs: $(($InventoryRows | Where-Object { $_.Status -eq 'DISM_Ready' }).Count) | Manifest: $InventoryCsvPath ===" -ForegroundColor Green
-
-
+Measure-SyncStage "6. Stage & Cleanup" $sw; Write-Host "=== Completed Sync for $DellModel | DISM_Ready INFs: $(($InventoryRows | Where-Object { $_.Status -eq 'DISM_Ready' }).Count) | Manifest: $InventoryCsvPath ===" -ForegroundColor Green
+Write-SyncTimingSummary
 

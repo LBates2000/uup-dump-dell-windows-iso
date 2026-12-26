@@ -112,6 +112,7 @@ jobs:
           Write-Host "==================================================================" -ForegroundColor Cyan
           Write-Host " Workflow File Version : .github/workflows/build.yml v$env:WORKFLOW_VERSION" -ForegroundColor Cyan
           Write-Host "==================================================================" -ForegroundColor Cyan
+          "BUILD_START_UTC=$([DateTime]::UtcNow.ToString('o'))" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
           $editionWimRegexMap = @{
             "Core"                    = "Windows 11 Home$"
@@ -231,6 +232,7 @@ jobs:
       - name: Sync & Stage Drivers According to Scope (${{ github.event.inputs.driver_scope }})
         shell: pwsh
         run: |
+          "STEP_DRIVERS_START=$([DateTime]::UtcNow.ToString('o'))" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           $scopedStagingDir = "$env:GITHUB_WORKSPACE\BuildWork\StagedDrivers"
           if (Test-Path -LiteralPath $scopedStagingDir) {
             Remove-Item -LiteralPath $scopedStagingDir -Recurse -Force
@@ -278,6 +280,7 @@ jobs:
       - name: Acquire Windows 11 Base ISO via UUP dump
         shell: pwsh
         run: |
+          "STEP_UUP_START=$([DateTime]::UtcNow.ToString('o'))" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           $ErrorActionPreference = "Stop"
           $rawDir   = "$env:GITHUB_WORKSPACE\BuildWork\ISO_Raw"
           $emptyDir = "$env:GITHUB_WORKSPACE\BuildWork\EmptyUupHooks"
@@ -309,6 +312,7 @@ jobs:
       - name: Extract ISO, Inject Drivers, Software Payloads, & SetupComplete
         shell: pwsh
         run: |
+          "STEP_WIM_START=$([DateTime]::UtcNow.ToString('o'))" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           $rawIso = Get-ChildItem -Path "BuildWork\ISO_Raw" -Filter "*.iso" -Recurse | Select-Object -First 1
           if (-not $rawIso) {
             throw "No base ISO produced by UUP dump step."
@@ -526,6 +530,7 @@ jobs:
       - name: Build Bootable UEFI/BIOS ISO with oscdimg
         shell: pwsh
         run: |
+          "STEP_ISO_START=$([DateTime]::UtcNow.ToString('o'))" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           New-Item -ItemType Directory -Path "BuildWork\Output" -Force | Out-Null
           $isoRoot = "$env:GITHUB_WORKSPACE\BuildWork\ISO_Root"
           $outIso = "$env:GITHUB_WORKSPACE\BuildWork\Output\Win11_${env:WIN_BUILD_LABEL}_${env:WIN_EDITION_SLUG}_${env:TARGET_MODEL}_${env:DRIVER_SCOPE}.iso"
@@ -549,5 +554,38 @@ jobs:
             BuildWork\Output\*.sha256
             DriverCache\${{ github.event.inputs.dell_model }}\driver_inventory.csv
           retention-days: 7
+
+      - name: Publish Build Timing Summary
+        if: always()
+        shell: pwsh
+        run: |
+          $now = [DateTime]::UtcNow
+          function Format-Span($startStr, $endDt) {
+            if ([string]::IsNullOrWhiteSpace($startStr)) { return "Skipped" }
+            $s = [DateTime]::Parse($startStr, $null, [System.Globalization.DateTimeStyles]::RoundtripKind)
+            $d = $endDt - $s
+            return ("{0:hh\:mm\:ss} ({1:N1}s)" -f $d, $d.TotalSeconds)
+          }
+
+          $tDrivers = Format-Span $env:STEP_DRIVERS_START ([DateTime]::Parse($env:STEP_UUP_START, $null, [System.Globalization.DateTimeStyles]::RoundtripKind))
+          $tUup     = Format-Span $env:STEP_UUP_START     ([DateTime]::Parse($env:STEP_WIM_START, $null, [System.Globalization.DateTimeStyles]::RoundtripKind))
+          $tWim     = Format-Span $env:STEP_WIM_START     ([DateTime]::Parse($env:STEP_ISO_START, $null, [System.Globalization.DateTimeStyles]::RoundtripKind))
+          $tIso     = Format-Span $env:STEP_ISO_START     $now
+          $tTotal   = Format-Span $env:BUILD_START_UTC    $now
+
+          $md = @(
+            "### Build Timing Breakdown ($env:TARGET_MODEL | $env:WIN_EDITION_SKU | $env:DRIVER_SCOPE)",
+            "",
+            "| Build Phase | Duration |",
+            "| :--- | :--- |",
+            "| 1. Driver Sync & Staging | $tDrivers |",
+            "| 2. UUP Dump Base ISO Acquisition | $tUup |",
+            "| 3. WIM Mount, DISM & Payloads | $tWim |",
+            "| 4. oscdimg Bootable ISO Build | $tIso |",
+            "| **Total Job Runtime** | **$tTotal** |"
+          ) -join "`n"
+
+          Write-Host $md -ForegroundColor Cyan
+          $md | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
 
 
