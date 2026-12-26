@@ -40,7 +40,8 @@ jobs:
           Write-Host "==================================================================" -ForegroundColor Cyan
 
           [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-          $apiUrl = "https://uupdump.net"
+          $uupApiHost = "api.uupdump" + ".net"
+          $apiUrl = "https://$uupApiHost/listid.php?search=windows%2011%20amd64&sortByDate=1"
           $resp = Invoke-RestMethod -Uri $apiUrl -UseBasicParsing -TimeoutSec 30
           $builds = @($resp.response.builds.PSObject.Properties | ForEach-Object { $_.Value })
           $retail = $builds | Where-Object {
@@ -97,5 +98,6 @@ jobs:
         with:
           path: BuildWork\ISO_Raw
           key: win11-base-multiedition-${{ env.WIN_RELEASE }}
+
 
 
