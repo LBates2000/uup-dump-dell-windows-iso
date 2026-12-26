@@ -1,6 +1,6 @@
 # ==============================================================================
 # File: .github/workflows/build-base-iso.yml
-# Version: 2026.12.26.3
+# Version: 2026.12.26.4
 # Updated: 2026-12-26
 # Purpose: Scheduled (post-Patch Tuesday / weekly) clean multi-edition Windows 11
 #          base ISO builder & GitHub Actions cache warmer.
@@ -20,7 +20,7 @@ on:
         type: boolean
 
 env:
-  WORKFLOW_VERSION: '2026.12.26.3'
+  WORKFLOW_VERSION: '2026.12.26.4'
 
 jobs:
   build-base-iso:
@@ -60,14 +60,14 @@ jobs:
 
       - name: Check / Restore Multi-Edition Base ISO Cache
         id: base-cache
-        if: ${{ github.event.inputs.force_rebuild != true }}
+        if: ${{ github.event.inputs.force_rebuild != 'true' }}
         uses: actions/cache@v5
         with:
           path: BuildWork\ISO_Raw
           key: win11-base-multiedition-${{ env.WIN_RELEASE }}
 
       - name: Build Multi-Edition Base ISO (Home, Pro, ProWS, Edu, Enterprise)
-        if: steps.base-cache.outputs.cache-hit != 'true'
+        if: steps.base-cache.outputs.cache-hit != 'true' || github.event.inputs.force_rebuild == 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -93,17 +93,18 @@ jobs:
           Write-Host "[Base ISO Ready] $($iso.Name) ($([math]::Round($iso.Length / 1GB, 2)) GB)" -ForegroundColor Green
 
       - name: Save Multi-Edition Base ISO to Cache (when force_rebuild was true)
-        if: ${{ github.event.inputs.force_rebuild == true }}
+        if: ${{ github.event.inputs.force_rebuild == 'true' }}
         uses: actions/cache/save@v5
         with:
           path: BuildWork\ISO_Raw
           key: win11-base-multiedition-${{ env.WIN_RELEASE }}
 
       - name: Upload Multi-Edition Base ISO Artifact
-        if: steps.base-cache.outputs.cache-hit != 'true'
+        if: steps.base-cache.outputs.cache-hit != 'true' || github.event.inputs.force_rebuild == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: Win11-Base-MultiEdition-${{ env.WIN_RELEASE }}
           path: BuildWork\ISO_Raw\*.iso
           retention-days: 7
+
 
