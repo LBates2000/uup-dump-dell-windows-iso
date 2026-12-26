@@ -5,7 +5,7 @@
 
 .NOTES
     File: Scripts\Sync-DellModelDrivers.ps1
-    Version: 2026.12.25.9
+    Version: 2026.12.25.10
     Updated: 2026-12-24
 #>
 
@@ -32,12 +32,13 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$ScriptVersion = "2026.12.25.9"
+$ScriptVersion = "2026.12.25.10"
 Write-Host "==================================================================" -ForegroundColor Cyan
 Write-Host " Script File Version : Scripts\Sync-DellModelDrivers.ps1 v$ScriptVersion" -ForegroundColor Cyan
 Write-Host "==================================================================" -ForegroundColor Cyan
 
 $TotalStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+$sw = [System.Diagnostics.Stopwatch]::StartNew()
 $StageTimings = [System.Collections.Generic.List[PSCustomObject]]::new()
 function Measure-SyncStage {
     param([string]$Name, [System.Diagnostics.Stopwatch]$Sw)
@@ -702,4 +703,5 @@ foreach ($cleanupDir in @($DownloadsDir, $ExtractedDir)) {
 Write-Host "[Cleanup] Saved driver_hashes.json and purged transient Downloads/ & Extracted/ folders." -ForegroundColor DarkGray
 Measure-SyncStage "6. Stage & Cleanup" $sw; Write-Host "=== Completed Sync for $DellModel | DISM_Ready INFs: $(($InventoryRows | Where-Object { $_.Status -eq 'DISM_Ready' }).Count) | Manifest: $InventoryCsvPath ===" -ForegroundColor Green
 Write-SyncTimingSummary
+
 
