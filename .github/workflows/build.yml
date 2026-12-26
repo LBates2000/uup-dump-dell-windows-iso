@@ -181,7 +181,7 @@ jobs:
           if ($requested -match '^(latest|newest|auto)$') {
             Write-Host "[UUP API] Querying UUP dump for newest Windows 11 amd64 retail build..." -ForegroundColor Cyan
             [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-            $apiUrl = "https://api.uupdump.net/listid.php?search=Windows%2011%20x64&sortByDate=1"
+            $apiUrl = "https://api.uupdump.net/listid.php?search=windows%2011%20amd64&sortByDate=1"
             try {
               $resp = Invoke-RestMethod -Uri $apiUrl -UseBasicParsing -TimeoutSec 30
               $builds = @()
@@ -365,19 +365,9 @@ jobs:
             Mount-WindowsImage -ImagePath $installWim -Index $wimIndex -Path $mountWim
             try {
               if ($env:DRIVER_SCOPE -ne "none" -and $stagedInfs -and $stagedInfs.Count -gt 0) {
-                Write-Host "Injecting $($stagedInfs.Count) driver INF(s) individually into offline Windows image..."
-                $injectedOk = 0
-                $injectedSkipped = 0
-                foreach ($infFile in $stagedInfs) {
-                  try {
-                    Add-WindowsDriver -Path $mountWim -Driver $infFile.FullName -ForceUnsigned -ErrorAction Stop | Out-Null
-                    $injectedOk++
-                  }
-                  catch {
-                    $injectedSkipped++
-                  }
-                }
-                Write-Host "[DISM] Offline WIM driver injection complete: $injectedOk succeeded, $injectedSkipped legacy/incompatible INFs skipped." -ForegroundColor Green
+                Write-Host "Injecting $($stagedInfs.Count) driver INF(s) in single-pass DISM session..."
+                & dism.exe /Image:"$mountWim" /Add-Driver /Driver:"$scopedStagingDir" /Recurse /ForceUnsigned
+                Write-Host "[DISM] Single-pass offline WIM driver injection finished (ExitCode: $LASTEXITCODE)." -ForegroundColor Green
               }
 
               if ($env:INCLUDE_NETFX3 -eq "true") {
@@ -498,16 +488,9 @@ jobs:
             Mount-WindowsImage -ImagePath $bootWim -Index 2 -Path $mountWim
             try {
               if ($env:DRIVER_SCOPE -ne "none" -and $stagedInfs -and $stagedInfs.Count -gt 0) {
-                Write-Host "Injecting staged drivers individually into boot.wim..."
-                $bootOk = 0
-                foreach ($infFile in $stagedInfs) {
-                  try {
-                    Add-WindowsDriver -Path $mountWim -Driver $infFile.FullName -ForceUnsigned -ErrorAction Stop | Out-Null
-                    $bootOk++
-                  }
-                  catch { }
-                }
-                Write-Host "[DISM] boot.wim driver injection complete: $bootOk INF(s) injected." -ForegroundColor Green
+                Write-Host "Injecting staged drivers into boot.wim in single-pass DISM session..."
+                & dism.exe /Image:"$mountWim" /Add-Driver /Driver:"$scopedStagingDir" /Recurse /ForceUnsigned | Out-Null
+                Write-Host "[DISM] boot.wim driver injection finished (ExitCode: $LASTEXITCODE)." -ForegroundColor Green
               }
 
               if ($env:BYPASS_WIN11_CHECKS -eq "true") {
@@ -566,4 +549,5 @@ jobs:
             BuildWork\Output\*.sha256
             DriverCache\${{ github.event.inputs.dell_model }}\driver_inventory.csv
           retention-days: 7
+
 
