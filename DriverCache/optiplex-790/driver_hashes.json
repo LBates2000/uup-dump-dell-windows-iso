@@ -1,0 +1,79 @@
+{
+  "dellModel": "optiplex-790",
+  "updatedUtc": "2026-12-26T05:33:21.7975460Z",
+  "configSha256": "D25620AAB42468BA54437BD5001FF985EFD5390C28968C1D908B33B17298D6EC",
+  "packages": [
+    {
+      "DellDriverId": "GTMXV",
+      "Role": "BaselineCAB",
+      "Url": "https://downloads.dell.com/FOLDER02584344M/1/790-win7-A09-GTMXV.CAB",
+      "ExpectedHash": "BE7F4A1C011158C98DB0B8007FC6E13D",
+      "ContentLength": 0,
+      "ETag": "\"be7f4a1c011158c98db0b8007fc6e13d:1593714038.536809\"",
+      "LastModified": "Thu, 02 Jul 2020 18:22:26 GMT"
+    },
+    {
+      "DellDriverId": "MPGY4",
+      "Role": "DUP",
+      "Url": "https://downloads.dell.com/FOLDER01332975M/3/Chipset_Driver_MPGY4_WN_7.1.70.1205_A05.EXE",
+      "ExpectedHash": "379d2dc615e0769e7f50c0e276228f16",
+      "ContentLength": 18979096,
+      "ETag": "\"379d2dc615e0769e7f50c0e276228f16:1592587442.94371\"",
+      "LastModified": "Fri, 19 Jun 2020 17:24:06 GMT"
+    },
+    {
+      "DellDriverId": "T7WCW",
+      "Role": "DUP",
+      "Url": "https://downloads.dell.com/FOLDER25684M/1/DRVR_WIN_R293337.EXE",
+      "ExpectedHash": "",
+      "ContentLength": 8425656,
+      "ETag": "\"f8d93ca044e473c8955453678237162c:1592685521.014194\"",
+      "LastModified": "Sat, 20 Jun 2020 20:38:43 GMT"
+    },
+    {
+      "DellDriverId": "NNGMH",
+      "Role": "DUP",
+      "Url": "https://downloads.dell.com/FOLDER01433678M/3/Network_Driver_NNGMH_WN_18.1.0.0_A08.EXE",
+      "ExpectedHash": "630fca0c0908b161788c139b373ce960",
+      "ContentLength": 26666776,
+      "ETag": "\"630fca0c0908b161788c139b373ce960:1592763898.101698\"",
+      "LastModified": "Sun, 21 Jun 2020 18:25:12 GMT"
+    },
+    {
+      "DellDriverId": "W74GJ",
+      "Role": "DUP",
+      "Url": "https://downloads.dell.com/FOLDER02303341M/3/Video_Driver_W74GJ_WN_9.17.10.3517_A15.EXE",
+      "ExpectedHash": "565aaf9a4c7d17ba4cecc5504ae756f9",
+      "ContentLength": 154393000,
+      "ETag": "\"565aaf9a4c7d17ba4cecc5504ae756f9:1593170927.03388\"",
+      "LastModified": "Fri, 26 Jun 2020 11:29:32 GMT"
+    },
+    {
+      "DellDriverId": "X5K1K",
+      "Role": "DUP",
+      "Url": "https://downloads.dell.com/audio/DRVR_WIN_R289789.EXE",
+      "ExpectedHash": "",
+      "ContentLength": 33187728,
+      "ETag": "\"17348e877fecb1:0\"",
+      "LastModified": "Tue, 19 Apr 2011 09:55:26 GMT"
+    },
+    {
+      "DellDriverId": "3H23X",
+      "Role": "SetupCompleteExe",
+      "Url": "https://downloads.dell.com/FOLDER79680M/1/SATA_DRVR_WIN_R291722.EXE",
+      "ExpectedHash": "",
+      "ContentLength": 15928512,
+      "ETag": "\"15d199689b368f0d05fa92e8b7f16081:1592620378.706092\"",
+      "LastModified": "Sat, 20 Jun 2020 02:33:02 GMT"
+    },
+    {
+      "DellDriverId": "NGH46",
+      "Role": "SetupCompleteExe",
+      "Url": "https://downloads.dell.com/FOLDER00705710M/3/Chipset_Driver_NGH46_WN_1.2.27.0_A05.EXE",
+      "ExpectedHash": "",
+      "ContentLength": 32497680,
+      "ETag": "\"985948b0f9384a622a3d8599c9c70402:1592812837.775767\"",
+      "LastModified": "Mon, 22 Jun 2020 08:00:42 GMT"
+    }
+  ]
+}
