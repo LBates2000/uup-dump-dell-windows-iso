@@ -5,7 +5,7 @@
 
 .NOTES
     File: Scripts\Sync-DellModelDrivers.ps1
-    Version: 2026.12.25.7
+    Version: 2026.12.25.8
     Updated: 2026-12-24
 #>
 
@@ -32,7 +32,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$ScriptVersion = "2026.12.25.7"
+$ScriptVersion = "2026.12.25.8"
 Write-Host "==================================================================" -ForegroundColor Cyan
 Write-Host " Script File Version : Scripts\Sync-DellModelDrivers.ps1 v$ScriptVersion" -ForegroundColor Cyan
 Write-Host "==================================================================" -ForegroundColor Cyan
@@ -228,9 +228,16 @@ function Expand-DellDriverPayload {
 
     switch ($ext) {
         ".cab" {
-            $proc = Start-Process -FilePath "expand.exe" -ArgumentList @("-F:*", "`"$ArchivePath`"", "`"$ExtractTargetDir`"") -Wait -NoNewWindow -PassThru
-            if ($proc.ExitCode -ne 0) {
-                throw "expand.exe failed on $ArchivePath with exit code $($proc.ExitCode)"
+            $repo7za = Join-Path $RepoRoot "Utils\7z\windows-x64\7za.exe"
+            $sevenZipExe = if (Test-Path -LiteralPath $repo7za) { $repo7za } elseif (Get-Command 7z.exe -ErrorAction SilentlyContinue) { (Get-Command 7z.exe).Source } else { $null }
+            if ($null -ne $sevenZipExe) {
+                $exclusions = @("-xr!*\x86\*", "-xr!*\win32\*", "-xr!*\i386\*", "-xr!*\ia64\*", "-xr!*\arm\*", "-xr!*\arm64\*", "-xr!*.exe", "-xr!*.msi", "-xr!*.msp", "-xr!*.chm", "-xr!*.pdf", "-xr!*.hlp", "-xr!*.html", "-xr!*.htm")
+                & $sevenZipExe x $ArchivePath "-o$ExtractTargetDir" @exclusions -y 2>$null | Out-Null
+                if ($LASTEXITCODE -ne 0) { throw "7za.exe failed on $ArchivePath with exit code $LASTEXITCODE" }
+            }
+            else {
+                $proc = Start-Process -FilePath "expand.exe" -ArgumentList @("-F:*", "`"$ArchivePath`"", "`"$ExtractTargetDir`"") -Wait -NoNewWindow -PassThru
+                if ($proc.ExitCode -ne 0) { throw "expand.exe failed on $ArchivePath with exit code $($proc.ExitCode)" }
             }
         }
         ".exe" {
@@ -251,7 +258,7 @@ function Expand-DellDriverPayload {
 
             $extracted = $false
             if ($null -ne $sevenZipExe) {
-                & $sevenZipExe x $ArchivePath "-o$ExtractTargetDir" -y | Out-Null
+                $exclusions = @("-xr!*\x86\*", "-xr!*\win32\*", "-xr!*\i386\*", "-xr!*\ia64\*", "-xr!*\arm\*", "-xr!*\arm64\*", "-xr!*.chm", "-xr!*.pdf", "-xr!*.hlp", "-xr!*.html", "-xr!*.htm"); & $sevenZipExe x $ArchivePath "-o$ExtractTargetDir" @exclusions -y 2>$null | Out-Null
                 if ($LASTEXITCODE -eq 0 -and (Get-ChildItem -LiteralPath $ExtractTargetDir -Recurse -File | Measure-Object).Count -gt 0) {
                     $extracted = $true
                 }
@@ -667,5 +674,6 @@ foreach ($cleanupDir in @($DownloadsDir, $ExtractedDir)) {
 }
 Write-Host "[Cleanup] Saved driver_hashes.json and purged transient Downloads/ & Extracted/ folders." -ForegroundColor DarkGray
 Write-Host "=== Completed Sync for $DellModel | DISM_Ready INFs: $(($InventoryRows | Where-Object { $_.Status -eq 'DISM_Ready' }).Count) | Manifest: $InventoryCsvPath ===" -ForegroundColor Green
+
 
 
