@@ -1,6 +1,6 @@
 # ==============================================================================
 # File: .github/workflows/build-base-iso.yml
-# Version: 2026.12.26.1
+# Version: 2026.12.26.2
 # Updated: 2026-12-26
 # Purpose: Scheduled (post-Patch Tuesday / weekly) clean multi-edition Windows 11
 #          base ISO builder & GitHub Actions cache warmer.
@@ -20,7 +20,7 @@ on:
         type: boolean
 
 env:
-  WORKFLOW_VERSION: '2026.12.26.1'
+  WORKFLOW_VERSION: '2026.12.26.2'
 
 jobs:
   build-base-iso:
@@ -97,4 +97,5 @@ jobs:
         with:
           path: BuildWork\ISO_Raw
           key: win11-base-multiedition-${{ env.WIN_RELEASE }}
+
 
