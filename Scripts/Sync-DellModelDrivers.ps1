@@ -5,11 +5,11 @@
 
 .NOTES
     File: Scripts\Sync-DellModelDrivers.ps1
-    Version: 2026.12.24.21
+    Version: 2026.12.25.3
     Updated: 2026-12-24
 #>
 
-[CmdletBinding()]
+[CmdletBinding(SupportsShouldProcess = $true)]
 param(
     [Parameter(Mandatory = $true)]
     [ValidateSet("optiplex-790", "precision-3630", "precision-3620", "xps-8900", "xps-15-9575", "latitude-e7440", "latitude-e6530")]
@@ -32,7 +32,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$ScriptVersion = "2026.12.24.21"
+$ScriptVersion = "2026.12.25.3"
 Write-Host "==================================================================" -ForegroundColor Cyan
 Write-Host " Script File Version : Scripts\Sync-DellModelDrivers.ps1 v$ScriptVersion" -ForegroundColor Cyan
 Write-Host "==================================================================" -ForegroundColor Cyan
@@ -56,6 +56,7 @@ $DismReadyDir       = Join-Path $ModelCacheDir "DISM_Ready"
 $SupersededDir      = Join-Path $ModelCacheDir "Superseded_Old"
 $AddonStagingDir    = Join-Path $ModelCacheDir "Addon"
 $InventoryCsvPath   = Join-Path $ModelCacheDir "driver_inventory.csv"
+$HashesJsonPath     = Join-Path $ModelCacheDir "driver_hashes.json"
 
 foreach ($dir in @($CatalogCacheDir, $SharedAddonsDir, $DownloadsDir, $ExtractedDir, $DismReadyDir, $SupersededDir, $AddonStagingDir)) {
     if (-not (Test-Path -LiteralPath $dir)) {
@@ -411,15 +412,58 @@ foreach ($altProp in @("packages", "drivers")) {
     }
 }
 
-# Pre-flight HTTP HEAD verification
+# Pre-flight HTTP HEAD verification & remote fingerprint capture
 Write-Host "[Pre-Flight] Verifying $($ResolvedPackages.Count) package URL(s) via HTTP HEAD ..." -ForegroundColor Yellow
+$ConfigSha256 = (Get-FileHash -LiteralPath $ModelConfigPath -Algorithm SHA256).Hash
+$RemoteState = @()
+
 foreach ($pkg in $ResolvedPackages) {
     $head = Invoke-WebRequest -Uri $pkg.Url -Method Head -UseBasicParsing -ErrorAction Stop
     $bytes = [int64]($head.Headers["Content-Length"] | Select-Object -First 1)
-    Write-Host ("  [OK {0}] {1} ({2}) -> {3} MB" -f $head.StatusCode, $pkg.DellDriverId, $pkg.Source, [math]::Round($bytes / 1MB, 2)) -ForegroundColor Green
+    $etag  = ($head.Headers["ETag"] | Select-Object -First 1) -as [string]
+    $lmod  = ($head.Headers["Last-Modified"] | Select-Object -First 1) -as [string]
+    Write-Host ("  [OK {0}] {1} ({2} | {3}) -> {4} MB" -f $head.StatusCode, $pkg.DellDriverId, $pkg.Role, $pkg.Source, [math]::Round($bytes / 1MB, 2)) -ForegroundColor Green
+
+    $RemoteState += [PSCustomObject]@{
+        DellDriverId  = $pkg.DellDriverId
+        Role          = $pkg.Role
+        Url           = $pkg.Url
+        ExpectedHash  = $pkg.ExpectedHash
+        ContentLength = $bytes
+        ETag          = if ($etag) { $etag } else { "" }
+        LastModified  = if ($lmod) { $lmod } else { "" }
+    }
 }
+
 if ($ValidateOnly) {
     Write-Host "=== -ValidateOnly passed for $DellModel ($($ResolvedPackages.Count) package(s)) ===" -ForegroundColor Green
+    exit 0
+}
+
+# Skip download & extraction if driver_hashes.json matches live HEAD state and DISM_Ready is populated
+$dismHasItems = (Get-ChildItem -LiteralPath $DismReadyDir -Force -ErrorAction SilentlyContinue | Measure-Object).Count -gt 0
+if (-not $ForceRefresh -and -not $DownloadOnly -and $dismHasItems -and (Test-Path -LiteralPath $HashesJsonPath)) {
+    try {
+        $cachedState = Get-Content -LiteralPath $HashesJsonPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $currentFingerprint = (@{ configSha256 = $ConfigSha256; packages = $RemoteState } | ConvertTo-Json -Depth 6 -Compress)
+        $savedFingerprint   = (@{ configSha256 = $cachedState.configSha256; packages = @($cachedState.packages) } | ConvertTo-Json -Depth 6 -Compress)
+
+        if ($currentFingerprint -eq $savedFingerprint) {
+            Write-Host "=== [Cache Valid] $DellModel matches driver_hashes.json; skipping download & extraction ===" -ForegroundColor Green
+            exit 0
+        }
+    }
+    catch {
+        Write-Warning "Could not parse existing driver_hashes.json; proceeding with fresh sync."
+    }
+}
+
+if ($WhatIfPreference) {
+    foreach ($pkg in $ResolvedPackages) {
+        [void]$PSCmdlet.ShouldProcess("$DellModel ($($pkg.DellDriverId) - $($pkg.Role))", "Download from $($pkg.Url) and stage into $DismReadyDir")
+    }
+    [void]$PSCmdlet.ShouldProcess($HashesJsonPath, "Write driver_hashes.json and purge Downloads/ & Extracted/")
+    Write-Host "=== -WhatIf simulation completed for $DellModel ($($ResolvedPackages.Count) package(s) evaluated; no files modified) ===" -ForegroundColor Cyan
     exit 0
 }
 
@@ -509,6 +553,7 @@ foreach ($cleanDir in @($DismReadyDir, $SupersededDir)) {
     Get-ChildItem -LiteralPath $cleanDir -Force | Remove-Item -Recurse -Force
 }
 
+$CopiedWinningDirs = New-Object System.Collections.Generic.HashSet[string] ([System.StringComparer]::OrdinalIgnoreCase)
 $InventoryRows = @()
 $idx = 0
 foreach ($rec in $AllInfRecords) {
@@ -520,7 +565,9 @@ foreach ($rec in $AllInfRecords) {
     $destDir = Join-Path $destBase $folderLeaf
 
     if (-not (Test-Path -LiteralPath $destDir)) {
-        Copy-Item -LiteralPath $rec.InfDir -Destination $destDir -Recurse -Force
+        if (-not $isWinner -or $CopiedWinningDirs.Add($rec.InfDir)) {
+            Copy-Item -LiteralPath $rec.InfDir -Destination $destDir -Recurse -Force
+        }
     }
 
     $InventoryRows += [PSCustomObject]@{
@@ -590,88 +637,19 @@ foreach ($addonSrc in $AddonSources) {
 }
 
 $InventoryRows | Export-Csv -LiteralPath $InventoryCsvPath -Encoding UTF8
-Write-Host "=== Completed Sync for $DellModel | DISM_Ready INFs: $(($InventoryRows | Where-Object { $_.Status -eq 'DISM_Ready' }).Count) | Manifest: $InventoryCsvPath ===" -ForegroundColor Green
 
-
-
-
-
-
-
-$setupExeItems = @($DownloadedItems | Where-Object { $_.Role -eq "SetupCompleteExe" })
-if ($setupExeItems.Count -gt 0) {
-    $scDir = Join-Path $DismReadyDir "995_SetupCompleteInstallers"
-    New-Item -ItemType Directory -Path $scDir -Force | Out-Null
-    $manifest = @()
-    foreach ($sc in $setupExeItems) {
-        Copy-Item -LiteralPath $sc.LocalPath -Destination (Join-Path $scDir $sc.FileName) -Force
-        $manifest += [PSCustomObject]@{ DellDriverId = $sc.DellDriverId; FileName = $sc.FileName; SilentArgs = $sc.SilentArgs }
-    }
-    $manifest | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $scDir "installers.json") -Encoding UTF8
+$hashRecord = [PSCustomObject]@{
+    dellModel    = $DellModel
+    updatedUtc   = (Get-Date).ToUniversalTime().ToString("o")
+    configSha256 = $ConfigSha256
+    packages     = $RemoteState
 }
+$hashRecord | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $HashesJsonPath -Encoding UTF8
 
-# 6. Merge shared add-ons (_SharedAddons) and model-scoped add-ons (DriverCache\<DellModel>\Addon)
-$includeShared = $true
-if ($null -ne $ModelConfig.PSObject.Properties["includeSharedAddons"]) {
-    $includeShared = [bool]$ModelConfig.includeSharedAddons
-}
-
-$AddonSources = @()
-if ($includeShared -and (Test-Path -LiteralPath $SharedAddonsDir)) {
-    $AddonSources += [PSCustomObject]@{ Scope = "SharedAddon"; Path = $SharedAddonsDir; Prefix = "990_SharedAddons" }
-}
-if (Test-Path -LiteralPath $AddonStagingDir) {
-    $AddonSources += [PSCustomObject]@{ Scope = "ModelAddon"; Path = $AddonStagingDir; Prefix = "999_ModelAddon" }
-}
-
-foreach ($addonSrc in $AddonSources) {
-    $addonInfs = Get-ChildItem -LiteralPath $addonSrc.Path -Filter "*.inf" -File -Recurse -ErrorAction SilentlyContinue
-    if ($addonInfs -and $addonInfs.Count -gt 0) {
-        $addonDest = Join-Path $DismReadyDir $addonSrc.Prefix
-        New-Item -ItemType Directory -Path $addonDest -Force | Out-Null
-
-        foreach ($addonFolder in (Get-ChildItem -LiteralPath $addonSrc.Path -Directory)) {
-            $manifestFile = Join-Path $addonFolder.FullName "addon.json"
-            $enabled = $true
-            if (Test-Path -LiteralPath $manifestFile) {
-                $m = Get-Content -LiteralPath $manifestFile -Raw | ConvertFrom-Json
-                if ($null -ne $m.PSObject.Properties["enabled"]) {
-                    $enabled = [bool]$m.enabled
-                }
-            }
-            if ($enabled) {
-                Copy-Item -LiteralPath $addonFolder.FullName -Destination (Join-Path $addonDest $addonFolder.Name) -Recurse -Force
-            }
-        }
-
-        foreach ($ainf in (Get-ChildItem -LiteralPath $addonDest -Filter "*.inf" -File -Recurse)) {
-            $ap = Get-InfMetadata -InfPath $ainf.FullName
-            $InventoryRows += [PSCustomObject]@{
-                DellModel       = $DellModel
-                Status          = "DISM_Ready"
-                SourcePackageId = $addonSrc.Scope
-                SourceRole      = $addonSrc.Scope
-                Class           = if ($ap) { $ap.Class } else { "" }
-                Provider        = if ($ap) { $ap.Provider } else { "" }
-                InfName         = $ainf.Name
-                DriverVer       = if ($ap) { $ap.DriverVerRaw } else { "" }
-                HardwareIds     = if ($ap) { ($ap.HardwareIds -join ";") } else { "" }
-                StagedPath      = $ainf.DirectoryName
-            }
-        }
+foreach ($cleanupDir in @($DownloadsDir, $ExtractedDir)) {
+    if (Test-Path -LiteralPath $cleanupDir) {
+        Get-ChildItem -LiteralPath $cleanupDir -Force | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
-
-$InventoryRows | Export-Csv -LiteralPath $InventoryCsvPath -Encoding UTF8
+Write-Host "[Cleanup] Saved driver_hashes.json and purged transient Downloads/ & Extracted/ folders." -ForegroundColor DarkGray
 Write-Host "=== Completed Sync for $DellModel | DISM_Ready INFs: $(($InventoryRows | Where-Object { $_.Status -eq 'DISM_Ready' }).Count) | Manifest: $InventoryCsvPath ===" -ForegroundColor Green
-
-
-
-
-
-
-
-
-
-
-
