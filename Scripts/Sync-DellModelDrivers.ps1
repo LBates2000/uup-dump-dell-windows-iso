@@ -5,7 +5,7 @@
 
 .NOTES
     File: Scripts\Sync-DellModelDrivers.ps1
-    Version: 2026.12.25.3
+    Version: 2026.12.25.6
     Updated: 2026-12-24
 #>
 
@@ -32,7 +32,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$ScriptVersion = "2026.12.25.3"
+$ScriptVersion = "2026.12.25.6"
 Write-Host "==================================================================" -ForegroundColor Cyan
 Write-Host " Script File Version : Scripts\Sync-DellModelDrivers.ps1 v$ScriptVersion" -ForegroundColor Cyan
 Write-Host "==================================================================" -ForegroundColor Cyan
@@ -636,6 +636,20 @@ foreach ($addonSrc in $AddonSources) {
     }
 }
 
+# Stage SetupCompleteExe installers directly into DISM_Ready\995_SetupCompleteInstallers
+$setupExeItems = @($DownloadedItems | Where-Object { $_.Role -eq "SetupCompleteExe" })
+if ($setupExeItems.Count -gt 0) {
+    $scDir = Join-Path $DismReadyDir "995_SetupCompleteInstallers"
+    New-Item -ItemType Directory -Path $scDir -Force | Out-Null
+    $manifest = @()
+    foreach ($sc in $setupExeItems) {
+        $destExe = Join-Path $scDir $sc.FileName
+        Copy-Item -LiteralPath $sc.LocalPath -Destination $destExe -Force
+        $manifest += [PSCustomObject]@{ DellDriverId = $sc.DellDriverId; FileName = $sc.FileName; SilentArgs = $sc.SilentArgs }
+    }
+    $manifest | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $scDir "installers.json") -Encoding UTF8
+}
+
 $InventoryRows | Export-Csv -LiteralPath $InventoryCsvPath -Encoding UTF8
 
 $hashRecord = [PSCustomObject]@{
@@ -653,3 +667,4 @@ foreach ($cleanupDir in @($DownloadsDir, $ExtractedDir)) {
 }
 Write-Host "[Cleanup] Saved driver_hashes.json and purged transient Downloads/ & Extracted/ folders." -ForegroundColor DarkGray
 Write-Host "=== Completed Sync for $DellModel | DISM_Ready INFs: $(($InventoryRows | Where-Object { $_.Status -eq 'DISM_Ready' }).Count) | Manifest: $InventoryCsvPath ===" -ForegroundColor Green
+
