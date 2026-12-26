@@ -14,3 +14,4 @@ DriverCache/*/DISM_Ready/
 DriverCache/*/Superseded_Old/
 DriverCache/*/driver_inventory.csv
 BuildWork/
+DriverCache/*/driver_hashes.json
