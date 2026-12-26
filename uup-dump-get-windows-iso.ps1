@@ -1,17 +1,30 @@
+<#
+.SYNOPSIS
+    Queries UUP dump for the latest retail Windows 11 x64/arm64 build, configures
+    unattended conversion settings (including VirtualEditions=1 for multi-edition),
+    and produces an updated Windows 11 ISO.
+
+.NOTES
+    File: uup-dump-get-windows-iso.ps1
+    Version: 2026.12.25.2
+    Updated: 2026-12-25
+#>
+
 [CmdletBinding()]
 param(
     [string]$WindowsTargetName = 'windows-11',
     [string]$DestinationDirectory = 'output',
     [ValidateSet('x64', 'arm64')]
     [string]$Architecture = 'x64',
-    [ValidateSet('Professional', 'ProfessionalWorkstation', 'Core', 'Enterprise')]
+    [ValidateSet('Home', 'Core', 'Professional', 'ProfessionalWorkstation', 'Education', 'Enterprise', 'multi-edition')]
     [string]$Edition = 'Professional',
     [string]$Lang = 'en-us',
-    [bool]$IncludeApps = $true,
-    [string]$DriversDir = 'Drivers\DISM_Ready',
-    [string]$SetupScriptsDir = 'Drivers\SetupComplete',
-    [string]$IsoExtraDir = 'ISO_Extra',
-    [bool]$InstallOffice = $false
+    [bool]$IncludeApps = $false,
+    [string]$DriversDir = '',
+    [string]$SetupScriptsDir = '',
+    [string]$IsoExtraDir = '',
+    [bool]$InstallOffice = $false,
+    [switch]$MultiEdition
 )
 
 Set-StrictMode -Version Latest
@@ -41,7 +54,7 @@ $listResponse = Invoke-UupApi -Uri $listUrl
 
 $builds = @($listResponse.response.builds.PSObject.Properties | ForEach-Object { $_.Value }) |
     Where-Object {
-        $_.title -notmatch 'Insider Preview|Server' -and
+        $_.title -notmatch 'Insider Preview|Dev Channel|Canary|Beta Channel|Server|Next' -and
         $_.arch -eq $uupArch
     }
 
@@ -51,22 +64,34 @@ if (-not $selectedBuild) {
 }
 
 $buildId = $selectedBuild.uuid
-Write-Host "Selected Build: $($selectedBuild.title) [ID: $buildId, Build: $($selectedBuild.build)]"
+$buildNumber = $selectedBuild.build
+Write-Host "Selected Build: $($selectedBuild.title) [ID: $buildId, Build: $buildNumber]"
 
 $buildDir = Join-Path $PWD "uup_build_$buildId"
 if (Test-Path $buildDir) { Remove-Item -Path $buildDir -Recurse -Force }
 New-Item -ItemType Directory -Path $buildDir -Force | Out-Null
 New-Item -ItemType Directory -Path $DestinationDirectory -Force | Out-Null
 
+$isMultiEdition = ($Edition -eq 'multi-edition')
+$uupEditionParam = switch ($Edition) {
+    'Home'                    { 'Core' }
+    'Core'                    { 'Core' }
+    'Professional'            { 'Professional' }
+    'ProfessionalWorkstation' { 'Professional' }
+    'Education'               { 'Professional' }
+    'Enterprise'              { 'Professional' }
+    'multi-edition'           { 'Core;Professional' }
+}
+
 $appsFlag = if ($IncludeApps) { "1" } else { "0" }
-$packageUrl = "https://$uupWebHost/get.php?id=$buildId&pack=$($Lang.ToLowerInvariant())&edition=$([uri]::EscapeDataString($Edition))&autodl=2&apps=$appsFlag"
+$packageUrl = "https://$uupWebHost/get.php?id=$buildId&pack=$($Lang.ToLowerInvariant())&edition=$([uri]::EscapeDataString($uupEditionParam))&autodl=2&apps=$appsFlag"
 $zipPath = Join-Path $buildDir "uup_package.zip"
 
-Write-Host "Downloading UUP converter package (Edition=$Edition, Apps=$appsFlag)..."
+Write-Host "Downloading UUP converter package (Edition=$uupEditionParam, MultiEdition=$isMultiEdition, Apps=$appsFlag)..."
 Invoke-WebRequest -Uri $packageUrl -OutFile $zipPath -UseBasicParsing
 Expand-Archive -Path $zipPath -DestinationPath $buildDir -Force
 
-# Pre-stage bundled aria2c.exe and 7za.exe so uup_download_windows.cmd skips get_aria2.ps1
+# Pre-stage bundled aria2c.exe and 7za.exe so uup_download_windows.cmd skips external downloads
 $uupFilesDir = Join-Path $buildDir "files"
 New-Item -ItemType Directory -Path $uupFilesDir -Force | Out-Null
 
@@ -80,7 +105,7 @@ if (Test-Path $bundled7z) {
     Copy-Item -Path $bundled7z -Destination (Join-Path $uupFilesDir "7za.exe") -Force
 }
 
-# Patch ConvertConfig.ini for unattended build, latest updates, and driver integration
+# Patch ConvertConfig.ini for unattended build, latest updates, and VirtualEditions
 $convertConfigPath = Join-Path $buildDir "ConvertConfig.ini"
 if (Test-Path $convertConfigPath) {
     $config = Get-Content -Path $convertConfigPath -Raw
@@ -88,35 +113,13 @@ if (Test-Path $convertConfigPath) {
     $config = $config -replace '(?m)^AutoExit\s*=.*',   'AutoExit     =1'
     $config = $config -replace '(?m)^AddUpdates\s*=.*', 'AddUpdates   =1'
     $config = $config -replace '(?m)^ResetBase\s*=.*',  'ResetBase    =1'
-    $config = $config -replace '(?m)^Cleanup\s*=.*',    'Cleanup      =1'
-    $config = $config -replace '(?m)^NetFx3\s*=.*',     'NetFx3       =1'
-    $config = $config -replace '(?m)^AddDrivers\s*=.*', 'AddDrivers   =1'
+    if ($MultiEdition) {
+        $config = $config -replace '(?m)^VirtualEditions\s*=.*', 'VirtualEditions =1'
+    }
+    if ($isMultiEdition -or $Edition -in @('ProfessionalWorkstation', 'Education', 'Enterprise')) {
+        $config = $config -replace '(?m)^VirtualEditions\s*=.*', 'VirtualEditions=1'
+    }
     Set-Content -Path $convertConfigPath -Value $config -Encoding ASCII
-}
-
-# Stage slipstreamed drivers into UUP converter's Drivers folder
-if ((Test-Path $DriversDir) -and (Get-ChildItem -Path $DriversDir -Recurse -File -ErrorAction SilentlyContinue)) {
-    $uupDriversDir = Join-Path $buildDir "Drivers"
-    New-Item -ItemType Directory -Path $uupDriversDir -Force | Out-Null
-    Write-Host "Copying slipstream drivers from $DriversDir to $uupDriversDir..."
-    Copy-Item -Path "$DriversDir\*" -Destination $uupDriversDir -Recurse -Force
-} else {
-    Write-Host "No slipstream drivers found in '$DriversDir'; continuing without DISM driver injection."
-}
-
-# Generate SetupComplete.cmd if Office staging or setup scripts exist
-New-Item -ItemType Directory -Path $SetupScriptsDir -Force | Out-Null
-$setupCmdPath = Join-Path $SetupScriptsDir "SetupComplete.cmd"
-$cmdLines = @("@echo off")
-
-if ($InstallOffice -and (Test-Path (Join-Path $SetupScriptsDir "Office\setup.exe"))) {
-    $cmdLines += 'if exist "%WINDIR%\Setup\Scripts\Office\setup.exe" ('
-    $cmdLines += '    "%WINDIR%\Setup\Scripts\Office\setup.exe" /configure "%WINDIR%\Setup\Scripts\Office\configuration.xml"'
-    $cmdLines += ')'
-}
-
-if ($cmdLines.Count -gt 1) {
-    Set-Content -Path $setupCmdPath -Value ($cmdLines -join "`r`n") -Encoding ASCII
 }
 
 Push-Location $buildDir
@@ -145,58 +148,9 @@ if (-not $builtIso) {
     throw "ISO generation completed without producing an .iso file in $buildDir."
 }
 
-# Inject ISO_Extra (autounattend.xml) and $OEM$ SetupComplete scripts into ISO root using oscdimg
-$oscdimg = Get-ChildItem -Path "${env:ProgramFiles(x86)}\Windows Kits" -Filter "oscdimg.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-if ($oscdimg) {
-    Write-Host "Rebuilding ISO with autounattend.xml and `$OEM`$ overlay using $($oscdimg.FullName)..."
-    $isoExtract = Join-Path $buildDir "iso_root"
-    New-Item -ItemType Directory -Path $isoExtract -Force | Out-Null
-    $mount = Mount-DiskImage -ImagePath $builtIso.FullName -PassThru
-    $driveLetter = ($mount | Get-Volume).DriveLetter
-    try {
-        Copy-Item -Path "${driveLetter}:\*" -Destination $isoExtract -Recurse -Force
-    } finally {
-        Dismount-DiskImage -ImagePath $builtIso.FullName | Out-Null
-    }
+$destIso = Join-Path $DestinationDirectory $builtIso.Name
+Move-Item -Path $builtIso.FullName -Destination $destIso -Force
+Write-Host "Produced updated Windows 11 base ISO: $destIso" -ForegroundColor Green
 
-    if (Test-Path $IsoExtraDir) {
-        Copy-Item -Path "$IsoExtraDir\*" -Destination $isoExtract -Recurse -Force
-    }
-
-    if ((Test-Path $SetupScriptsDir) -and (Get-ChildItem -Path $SetupScriptsDir -Recurse -File -ErrorAction SilentlyContinue)) {
-        $isoOem = Join-Path $isoExtract "sources\`$OEM`$\`$`$\Setup\Scripts"
-        New-Item -ItemType Directory -Path $isoOem -Force | Out-Null
-        Copy-Item -Path "$SetupScriptsDir\*" -Destination $isoOem -Recurse -Force
-    }
-
-    $patchedIsoPath = Join-Path $buildDir "Patched_$($builtIso.Name)"
-    $bootData = "2#p0,e,b`"$isoExtract\boot\etfsboot.com`"#pEF,e,b`"$isoExtract\efi\microsoft\boot\efisys_noprompt.bin`""
-    & $oscdimg.FullName -m -o -u2 -udfver102 -bootdata:$bootData $isoExtract $patchedIsoPath
-    if ($LASTEXITCODE -eq 0 -and (Test-Path $patchedIsoPath)) {
-        Move-Item -Path $patchedIsoPath -Destination $builtIso.FullName -Force
-    }
-} else {
-    Write-Warning "oscdimg.exe not found; copy autounattend.xml to the root of your USB drive after flashing with Rufus."
-}
-
-$destIsoPath = Join-Path $DestinationDirectory $builtIso.Name
-Move-Item -Path $builtIso.FullName -Destination $destIsoPath -Force
-
-$hash = (Get-FileHash -Path $destIsoPath -Algorithm SHA256).Hash.ToLowerInvariant()
-Set-Content -Path "$destIsoPath.sha256.txt" -Value "$hash  $($builtIso.Name)" -Encoding ASCII
-
-$metadata = [PSCustomObject]@{
-    name     = $WindowsTargetName
-    title    = $selectedBuild.title
-    build    = $selectedBuild.build
-    edition  = $Edition
-    checksum = $hash
-    uupDump  = @{
-        id         = $buildId
-        packageUrl = $packageUrl
-    }
-}
-$metadata | ConvertTo-Json -Depth 10 | Set-Content -Path "$destIsoPath.json" -Encoding UTF8
-
-Write-Host "Build complete: $destIsoPath (SHA256: $hash)"
+Remove-Item -Path $buildDir -Recurse -Force -ErrorAction SilentlyContinue
 

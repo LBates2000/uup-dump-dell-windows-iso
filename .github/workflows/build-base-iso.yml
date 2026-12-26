@@ -1,0 +1,100 @@
+# ==============================================================================
+# File: .github/workflows/build-base-iso.yml
+# Version: 2026.12.26.1
+# Updated: 2026-12-26
+# Purpose: Scheduled (post-Patch Tuesday / weekly) clean multi-edition Windows 11
+#          base ISO builder & GitHub Actions cache warmer.
+# ==============================================================================
+name: Build & Cache Multi-Edition Windows 11 Base ISO
+
+on:
+  schedule:
+    # Runs every Wednesday at 10:00 UTC (morning after Patch Tuesday + weekly cache keep-alive)
+    - cron: '0 10 * * 3'
+  workflow_dispatch:
+    inputs:
+      force_rebuild:
+        description: 'Force rebuild even if this Windows build is already cached'
+        required: false
+        default: false
+        type: boolean
+
+env:
+  WORKFLOW_VERSION: '2026.12.26.1'
+
+jobs:
+  build-base-iso:
+    name: Build & Cache Multi-Edition Base ISO
+    runs-on: windows-latest
+    timeout-minutes: 180
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Resolve Latest Windows 11 Retail Build via UUP dump API
+        shell: pwsh
+        run: |
+          Write-Host "==================================================================" -ForegroundColor Cyan
+          Write-Host " Workflow File Version : .github/workflows/build-base-iso.yml v$env:WORKFLOW_VERSION" -ForegroundColor Cyan
+          Write-Host "==================================================================" -ForegroundColor Cyan
+
+          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+          $apiUrl = "https://uupdump.net"
+          $resp = Invoke-RestMethod -Uri $apiUrl -UseBasicParsing -TimeoutSec 30
+          $builds = @($resp.response.builds.PSObject.Properties | ForEach-Object { $_.Value })
+          $retail = $builds | Where-Object {
+            $_.arch -eq "amd64" -and
+            $_.title -match "Windows 11" -and
+            $_.title -notmatch "Insider Preview|Dev Channel|Canary|Beta Channel|Server|ARM64|Next"
+          } | Select-Object -First 1
+
+          if (-not $retail -or -not $retail.build) {
+            throw "Could not resolve latest retail Windows 11 amd64 build from UUP dump API."
+          }
+
+          $buildVer = $retail.build.Trim()
+          Write-Host "[UUP API] Latest retail build: $buildVer ($($retail.title))" -ForegroundColor Green
+          "WIN_RELEASE=$buildVer" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Check / Restore Multi-Edition Base ISO Cache
+        id: base-cache
+        if: ${{ github.event.inputs.force_rebuild != true }}
+        uses: actions/cache@v5
+        with:
+          path: BuildWork\ISO_Raw
+          key: win11-base-multiedition-${{ env.WIN_RELEASE }}
+
+      - name: Build Multi-Edition Base ISO (Home, Pro, ProWS, Edu, Enterprise)
+        if: steps.base-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $rawDir   = "$env:GITHUB_WORKSPACE\BuildWork\ISO_Raw"
+          $emptyDir = "$env:GITHUB_WORKSPACE\BuildWork\EmptyUupHooks"
+          if (Test-Path -LiteralPath $rawDir) { Remove-Item -LiteralPath $rawDir -Recurse -Force }
+          New-Item -ItemType Directory -Path $rawDir, $emptyDir -Force | Out-Null
+
+          & "$env:GITHUB_WORKSPACE\uup-dump-get-windows-iso.ps1" `
+            -WindowsTargetName "windows-11-multiedition" `
+            -DestinationDirectory $rawDir `
+            -Architecture "x64" `
+            -Edition "Professional" `
+            -IncludeApps $false `
+            -DriversDir $emptyDir `
+            -SetupScriptsDir $emptyDir `
+            -IsoExtraDir $emptyDir `
+            -InstallOffice $false `
+            -MultiEdition
+
+          $iso = Get-ChildItem -Path $rawDir -Filter "*.iso" -Recurse | Select-Object -First 1
+          if (-not $iso) { throw "Base multi-edition ISO was not produced!" }
+          Write-Host "[Base ISO Ready] $($iso.Name) ($([math]::Round($iso.Length / 1GB, 2)) GB)" -ForegroundColor Green
+
+      - name: Save Multi-Edition Base ISO to Cache (when force_rebuild was true)
+        if: ${{ github.event.inputs.force_rebuild == true }}
+        uses: actions/cache/save@v5
+        with:
+          path: BuildWork\ISO_Raw
+          key: win11-base-multiedition-${{ env.WIN_RELEASE }}
+

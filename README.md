@@ -1,36 +1,21 @@
-# Custom Windows 11 ISO Builder for Dell Systems
+# Custom Windows 11 ISO Builder
 
-Automates building updated Windows 11 ISO images via GitHub Actions with slipstreamed patches, optional inbox apps and codecs, optional Office Click-to-Run staging, and hash-checked Dell model and add-on hardware drivers.
+Automates building up-to-date Windows 11 ISOs on GitHub Actions with optional Dell driver slipstreaming, add-on hardware packages, apps, codecs, Office, and hardware/OOBE toggles.
 
-## Folder Structure
+## Two-Workflow Architecture
 
-- `.github/workflows/build.yml` — Workflow definition for model, edition, app, and Office options.
-- `DriverCache/` — Stores `driver_hashes.json`, per-model caches (`optiplex-790/`), and `Addon/` packages (`.zip`, `.cab`, or split `.7z.001+` archives).
-- `Models/` — Contains per-model `drivers.json` manifests (`optiplex-790`, `latitude-e7440`, `precision-3620`, `precision-3630`, `xps-15-9575`) and optional model-specific `autounattend.xml` overrides.
-- `Scripts/` — Holds `Sync-DellModelDrivers.ps1` alongside local helpers for enumerating hardware IDs and packaging AMD or Boot Camp drivers.
-- `autounattend.xml` — Default answer file configuring a 1 GB EFI partition, three equal OS partitions, and legacy driver blocks.
-- `uup-dump-get-windows-iso.ps1` — Queries UUP dump, configures conversion settings, and builds the final ISO.
+1. **`build-base-iso.yml` (Scheduled Weekly / Post-Patch Tuesday):** Queries UUP dump for the newest retail Windows 11 x64 build, slipstreams cumulative updates with `VirtualEditions=1` (Home, Pro, Pro for Workstations, Education, Enterprise), and caches the clean base ISO.
+2. **`build.yml` (Per-Model or Vanilla ISO Builder):** Restores the cached base ISO, exports either the single requested edition or all editions (`multi-edition`), and applies model drivers, payloads, and `autounattend.xml` settings.
 
-## Workflow Inputs
+## Key Workflow Options (`build.yml`)
 
-Run **Build Custom Windows 11 ISO (Multi-Model Dell Skeleton)** from the **Actions** tab with these options:
+- **`dell_model`**: Pick a supported Dell profile (`optiplex-790`, `precision-3620`, `precision-3630`, `xps-8900`, `xps-15-9575`, `latitude-e7440`, `latitude-e6530`) or **`generic-hardware`** for a hardware-agnostic ISO with no Dell drivers or driver locks.
+- **`windows_edition`**: `Professional` (default), `Home`, `ProfessionalWorkstation`, `Education`, `Enterprise`, or `multi-edition`.
+- **`driver_scope`**: `base-and-addon`, `base-only`, `addon-only`, or `none`.
+- **`bypass_win11_checks` & `bypass_oobe_local_account`**: Toggle TPM/CPU/RAM/SecureBoot bypasses and `BypassNRO` local-account OOBE independently (set both `false` with `generic-hardware` for a vanilla updated ISO).
+- **`install_apps`, `install_codecs`, `install_office`, `include_netfx3`**: Toggle optional software bundles and offline .NET 3.5.
 
-- **Target Model (`dell_model`)**: Picks the hardware profile (`optiplex-790` by default, or other supported Dell profiles).
-- **Edition (`windows_edition`)**: Chooses `Professional` (default), `ProfessionalWorkstation`, `Core`, or `Enterprise` with cumulative updates enabled.
-- **Model Drivers (`include_model_drivers`)**: Slipstreams base drivers for the chosen model (enabled by default).
-- **Add-on Drivers (`include_addon_hardware`)**: Injects all archives from `DriverCache/Addon/` into Windows `DriverStore` for offline detection (disabled by default).
-- **Inbox Apps (`include_inbox_apps`)**: Controls UWP Store apps and media codecs (`apps=1` when enabled).
-- **Office Staging (`install_office_c2r` & `office_channel_and_suite`)**: Stages the Office Deployment Tool and runs a silent install at first logon.
-- **Cache Updates (`commit_updated_drivers`)**: Commits refreshed driver files and hashes back to the repository.
+## Local Driver Sync (`Scripts\Sync-DellModelDrivers.ps1`)
 
-## Onboarding Another Dell Model
-
-1. Create `Models/<model-id>/` matching the option name in `build.yml`.
-2. Copy a template `drivers.json` into that folder and define each package using `DirectUrl`, `CatalogId`, or a pre-cached file under `DriverCache/<model-id>/`.
-3. Optionally place a custom `autounattend.xml` in `Models/<model-id>/` to override the root disk layout or driver locks.
-
-## Credits & Upstream Attribution
-
-- **Direct Fork Source:** Forked and adapted from [marcinmajsc/uup-dump-build-and-get-windows-iso](https://github.com "GitHub - marcinmajsc/uup-dump-build-and-get-windows-iso") by [@marcinmajsc](https://github.com "GitHub - marcinmajsc").
-- **Original Upstream Wrapper:** Based on [rgl/uup-dump-get-windows-iso](https://github.com "GitHub - rgl/uup-dump-get-windows-iso") by Rui Lopes ([@rgl](https://github.com "GitHub - rgl")).
-- **Windows UUP Download & Conversion Pipeline:** Powered by [UUP dump](https://uupdump.net "UUP dump") and the UUP converter scripts.
+- Supports `-ValidateOnly`, `-WhatIf`, `-DownloadOnly`, and `-ForceRefresh`.
+- Verifies URLs against `CatalogPC.cab` and `DriverPackCatalog.cab`, tracks remote fingerprints in `driver_hashes.json` to skip unchanged downloads/extractions, stages `SetupComplete.cmd` installers, and prints phase timers.

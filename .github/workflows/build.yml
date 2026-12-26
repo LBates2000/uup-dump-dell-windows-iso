@@ -1,6 +1,6 @@
 # ==============================================================================
 # File: .github/workflows/build.yml
-# Version: 2026.12.25.2
+# Version: 2026.12.26.1
 # Updated: 2026-12-25
 # ==============================================================================
 name: Build Windows 11 ISO with Dell Drivers
@@ -14,6 +14,7 @@ on:
         default: 'optiplex-790'
         type: choice
         options:
+          - generic-hardware
           - latitude-e6530
           - latitude-e7440
           - optiplex-790
@@ -44,6 +45,7 @@ on:
         options:
           - Professional
           - ProfessionalWorkstation
+          - Home
           - Core
           - Education
           - Enterprise
@@ -73,6 +75,11 @@ on:
         required: false
         default: true
         type: boolean
+      bypass_oobe_local_account:
+        description: 'Bypass Microsoft Account requirement during OOBE (BypassNRO)'
+        required: false
+        default: true
+        type: boolean
       inject_autounattend:
         description: 'Inject autounattend.xml (1GB EFI + 3 equal OS partitions + legacy driver locks)'
         required: false
@@ -95,6 +102,7 @@ env:
   INSTALL_OFFICE: ${{ github.event.inputs.install_office }}
   INCLUDE_NETFX3: ${{ github.event.inputs.include_netfx3 }}
   BYPASS_WIN11_CHECKS: ${{ github.event.inputs.bypass_win11_checks }}
+  BYPASS_OOBE_LOCAL_ACCOUNT: ${{ github.event.inputs.bypass_oobe_local_account }}
 
 jobs:
   build-iso:
@@ -115,6 +123,7 @@ jobs:
           "BUILD_START_UTC=$([DateTime]::UtcNow.ToString('o'))" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
           $editionWimRegexMap = @{
+            "Home"                    = "Windows 11 Home$"
             "Core"                    = "Windows 11 Home$"
             "Professional"            = "Windows 11 Pro$"
             "ProfessionalWorkstation" = "Windows 11 Pro for Workstations$"
@@ -137,6 +146,11 @@ jobs:
           Write-Host "Edition SKU   : $sku"
           Write-Host "Bundles       : Apps=$env:INSTALL_APPS | Codecs=$env:INSTALL_CODECS | Office=$env:INSTALL_OFFICE | NetFx3=$env:INCLUDE_NETFX3 | Win11Bypass=$env:BYPASS_WIN11_CHECKS"
 
+                    if ($env:TARGET_MODEL -eq "generic-hardware") {
+            Write-Host "[Model] generic-hardware selected — forcing DRIVER_SCOPE='none' and disabling Dell driver locks." -ForegroundColor Yellow
+            "DRIVER_SCOPE=none" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+            $env:DRIVER_SCOPE = "none"
+          }
           if ($env:DRIVER_SCOPE -ne "none") {
             $requiredFiles = @(
               "Scripts\Sync-DellModelDrivers.ps1",
@@ -299,15 +313,16 @@ jobs:
           }
           Write-Host "Running $($uupScript.Name) (Edition: $editionArg -> $rawDir)..."
           & $uupScript.FullName `
-            -WindowsTargetName "windows-11" `
+            -WindowsTargetName "windows-11-multiedition" `
             -DestinationDirectory $rawDir `
             -Architecture "x64" `
-            -Edition "$editionArg" `
+            -Edition "Professional" `
             -IncludeApps $false `
             -DriversDir $emptyDir `
             -SetupScriptsDir $emptyDir `
             -IsoExtraDir $emptyDir `
-            -InstallOffice $false
+            -InstallOffice $false `
+            -MultiEdition
 
       - name: Extract ISO, Inject Drivers, Software Payloads, & SetupComplete
         shell: pwsh
@@ -358,7 +373,18 @@ jobs:
             if (-not $match) {
               $match = $images | Where-Object { $_.ImageName -match $env:WIN_EDITION_SKU } | Select-Object -First 1
             }
-            $targetImages = if ($match) { @($match) } else { @($images | Select-Object -First 1) }
+            $chosen = if ($match) { $match } else { $images | Select-Object -First 1 }
+            if ($images.Count -gt 1) {
+              Write-Host "Exporting single requested edition '$($chosen.ImageName)' (Index $($chosen.ImageIndex)) from multi-edition WIM..." -ForegroundColor Cyan
+              $singleWim = Join-Path $isoRoot "sources\install_single.wim"
+              dism.exe /Export-Image /SourceImageFile:"$installWim" /SourceIndex:$($chosen.ImageIndex) /DestinationImageFile:"$singleWim" /Compress:max /CheckIntegrity
+              if ($LASTEXITCODE -ne 0) { throw "Failed to export single WIM index $($chosen.ImageIndex)" }
+              Move-Item -LiteralPath $singleWim -Destination $installWim -Force
+              $targetImages = @(Get-WindowsImage -ImagePath $installWim | Select-Object -First 1)
+            }
+            else {
+              $targetImages = @($chosen)
+            }
           }
 
           $stagedInfs = Get-ChildItem -LiteralPath $scopedStagingDir -Filter "*.inf" -File -Recurse -ErrorAction SilentlyContinue
@@ -520,10 +546,26 @@ jobs:
           }
 
           if ("${{ github.event.inputs.inject_autounattend }}" -eq "true") {
-            $unattendSrc = Get-ChildItem -Path "." -Filter "autounattend.xml" -Recurse | Select-Object -First 1
+            $modelUnattend = "Models\$env:TARGET_MODEL\autounattend.xml"
+            $unattendSrc = if ($env:TARGET_MODEL -ne "generic-hardware" -and (Test-Path -LiteralPath $modelUnattend)) {
+              Get-Item -LiteralPath $modelUnattend
+            } else {
+              Get-ChildItem -Path "." -Filter "autounattend.xml" -Depth 1 | Select-Object -First 1
+            }
             if ($unattendSrc) {
-              Copy-Item -LiteralPath $unattendSrc.FullName -Destination (Join-Path $isoRoot "autounattend.xml") -Force
-              Write-Host "Injected autounattend.xml into ISO root."
+              $xmlText = Get-Content -LiteralPath $unattendSrc.FullName -Raw -Encoding UTF8
+              if ($env:BYPASS_WIN11_CHECKS -ne "true") {
+                $xmlText = [regex]::Replace($xmlText, '(?m)^.*LabConfig.*$\r?\n?', '')
+              }
+              if ($env:BYPASS_OOBE_LOCAL_ACCOUNT -ne "true") {
+                $xmlText = [regex]::Replace($xmlText, '(?m)^.*BypassNRO.*$\r?\n?', '')
+                $xmlText = $xmlText -replace '<HideOnlineAccountScreens>true</HideOnlineAccountScreens>', '<HideOnlineAccountScreens>false</HideOnlineAccountScreens>'
+              }
+              if ($env:TARGET_MODEL -eq "generic-hardware" -or $env:DRIVER_SCOPE -eq "none") {
+                $xmlText = [regex]::Replace($xmlText, '(?m)^.*(DenyDeviceIDs|ExcludeWUDriversInQualityUpdate).*$\r?\n?', '')
+              }
+              Set-Content -LiteralPath (Join-Path $isoRoot "autounattend.xml") -Value $xmlText -Encoding UTF8
+              Write-Host "Injected customized autounattend.xml into ISO root (Win11Bypass=$env:BYPASS_WIN11_CHECKS, LocalAccountBypass=$env:BYPASS_OOBE_LOCAL_ACCOUNT, Model=$env:TARGET_MODEL)."
             }
           }
 
@@ -587,5 +629,6 @@ jobs:
 
           Write-Host $md -ForegroundColor Cyan
           $md | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+
 
 
