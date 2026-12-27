@@ -1,7 +1,7 @@
 # ==============================================================================
 # File: .github/workflows/build.yml
-# Version: 2026.12.26.1
-# Updated: 2026-12-25
+# Version: 2026.12.26.2
+# Updated: 2026-12-26
 # ==============================================================================
 name: Build Windows 11 ISO with Dell Drivers
 
@@ -46,7 +46,6 @@ on:
           - Professional
           - ProfessionalWorkstation
           - Home
-          - Core
           - Education
           - Enterprise
           - multi-edition
@@ -92,7 +91,7 @@ on:
         type: boolean
 
 env:
-  WORKFLOW_VERSION: '2026.12.24.9'
+  WORKFLOW_VERSION: '2026.12.26.2'
   TARGET_MODEL: ${{ github.event.inputs.dell_model }}
   DRIVER_SCOPE: ${{ github.event.inputs.driver_scope }}
   WIN_BUILD_INPUT: ${{ github.event.inputs.windows_build }}
@@ -146,7 +145,7 @@ jobs:
           Write-Host "Edition SKU   : $sku"
           Write-Host "Bundles       : Apps=$env:INSTALL_APPS | Codecs=$env:INSTALL_CODECS | Office=$env:INSTALL_OFFICE | NetFx3=$env:INCLUDE_NETFX3 | Win11Bypass=$env:BYPASS_WIN11_CHECKS"
 
-                    if ($env:TARGET_MODEL -eq "generic-hardware") {
+          if ($env:TARGET_MODEL -eq "generic-hardware") {
             Write-Host "[Model] generic-hardware selected — forcing DRIVER_SCOPE='none' and disabling Dell driver locks." -ForegroundColor Yellow
             "DRIVER_SCOPE=none" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
             $env:DRIVER_SCOPE = "none"
@@ -163,8 +162,13 @@ jobs:
             }
           }
 
-          if (-not (Get-Command oscdimg.exe -ErrorAction SilentlyContinue)) {
-            $adkOscdimg = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\Assessment and Deployment Kit\Deployment Tools\amd64\Oscdimg\oscdimg.exe" -ErrorAction SilentlyContinue
+          $utilsOscdimg = Join-Path $env:GITHUB_WORKSPACE "Utils\oscdimg"
+          if (Test-Path -LiteralPath (Join-Path $utilsOscdimg "oscdimg.exe")) {
+            "$utilsOscdimg" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+            Write-Host "Added bundled Utils\oscdimg to PATH: $utilsOscdimg"
+          }
+          elseif (-not (Get-Command oscdimg.exe -ErrorAction SilentlyContinue)) {
+            $adkOscdimg = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits" -Filter "oscdimg.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
             if ($adkOscdimg) {
               $adkDir = Split-Path $adkOscdimg.FullName
               "$adkDir" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
@@ -196,7 +200,8 @@ jobs:
           if ($requested -match '^(latest|newest|auto)$') {
             Write-Host "[UUP API] Querying UUP dump for newest Windows 11 amd64 retail build..." -ForegroundColor Cyan
             [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-            $apiUrl = "https://api.uupdump.net/listid.php?search=windows%2011%20amd64&sortByDate=1"
+            $uupApiHost = "api.uupdump" + ".net"
+            $apiUrl = "https://$uupApiHost/listid.php?search=windows%2011%20amd64&sortByDate=1"
             try {
               $resp = Invoke-RestMethod -Uri $apiUrl -UseBasicParsing -TimeoutSec 30
               $builds = @()
@@ -291,10 +296,25 @@ jobs:
             throw "No INF drivers staged for scope '$env:DRIVER_SCOPE'!"
           }
 
+      - name: Restore Multi-Edition Base ISO Cache
+        id: base-iso-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: BuildWork\ISO_Raw
+          key: win11-base-multiedition-${{ env.WIN_RELEASE }}
+
       - name: Acquire Windows 11 Base ISO via UUP dump
         shell: pwsh
         run: |
           "STEP_UUP_START=$([DateTime]::UtcNow.ToString('o'))" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          if ("${{ steps.base-iso-cache.outputs.cache-hit }}" -eq "true") {
+            $cachedIso = Get-ChildItem -Path "$env:GITHUB_WORKSPACE\BuildWork\ISO_Raw" -Filter "*.iso" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($cachedIso) {
+              Write-Host "[Cache Hit] Using cached multi-edition base ISO: $($cachedIso.FullName)" -ForegroundColor Green
+              exit 0
+            }
+          }
+
           $ErrorActionPreference = "Stop"
           $rawDir   = "$env:GITHUB_WORKSPACE\BuildWork\ISO_Raw"
           $emptyDir = "$env:GITHUB_WORKSPACE\BuildWork\EmptyUupHooks"
@@ -305,6 +325,7 @@ jobs:
             throw "uup-dump-get-windows-iso.ps1 not found in repository!"
           }
           $editionArg = switch ("$env:WIN_EDITION_SKU".Trim()) {
+            "Home"                    { "Core" }
             "Core"                    { "Core" }
             "Professional"            { "Professional" }
             "ProfessionalWorkstation" { "ProfessionalWorkstation" }
@@ -336,7 +357,11 @@ jobs:
           $isoRoot          = "$env:GITHUB_WORKSPACE\BuildWork\ISO_Root"
           $mountWim         = "$env:GITHUB_WORKSPACE\BuildWork\Mount_WIM"
           $scopedStagingDir = "$env:GITHUB_WORKSPACE\BuildWork\StagedDrivers"
-          $modelConfig      = Get-Content -LiteralPath "Models\$env:TARGET_MODEL\drivers.json" -Raw | ConvertFrom-Json
+          $modelConfig      = $null
+          $modelConfigPath  = "Models\$env:TARGET_MODEL\drivers.json"
+          if ($env:TARGET_MODEL -ne "generic-hardware" -and (Test-Path -LiteralPath $modelConfigPath)) {
+            $modelConfig = Get-Content -LiteralPath $modelConfigPath -Raw | ConvertFrom-Json
+          }
 
           New-Item -ItemType Directory -Path $isoRoot, $mountWim -Force | Out-Null
 
@@ -439,17 +464,17 @@ jobs:
                 $setupCmdLines += "echo [SetupComplete] Binding staged Dell/Addon drivers via pnputil..."
                 $setupCmdLines += "pnputil.exe /add-driver `"%WINDIR%\Setup\Scripts\DellDrivers\*.inf`" /subdirs /install"
                 $scInstallersSrc = Join-Path $scopedStagingDir "995_SetupCompleteInstallers\installers.json"
-                  if ($env:DRIVER_SCOPE -in @("base-and-addon", "base-only") -and (Test-Path -LiteralPath $scInstallersSrc)) {
-                    $scItems = @(Get-Content -LiteralPath $scInstallersSrc -Raw | ConvertFrom-Json)
-                    foreach ($scItem in $scItems) {
-                      $setupCmdLines += "echo [SetupComplete] Running Dell DUP installer $($scItem.DellDriverId) ($($scItem.FileName))..."
-                      $setupCmdLines += "`"%WINDIR%\Setup\Scripts\DellDrivers\995_SetupCompleteInstallers\$($scItem.FileName)`" $($scItem.SilentArgs)"
-                    }
+                if ($env:DRIVER_SCOPE -in @("base-and-addon", "base-only") -and (Test-Path -LiteralPath $scInstallersSrc)) {
+                  $scItems = @(Get-Content -LiteralPath $scInstallersSrc -Raw | ConvertFrom-Json)
+                  foreach ($scItem in $scItems) {
+                    $setupCmdLines += "echo [SetupComplete] Running Dell DUP installer $($scItem.DellDriverId) ($($scItem.FileName))..."
+                    $setupCmdLines += "`"%WINDIR%\Setup\Scripts\DellDrivers\995_SetupCompleteInstallers\$($scItem.FileName)`" $($scItem.SilentArgs)"
                   }
                 }
+              }
 
               $pinnedIds = @()
-              if ($env:DRIVER_SCOPE -in @("base-and-addon", "base-only") -and $null -ne $modelConfig.PSObject.Properties["dupPackages"] -and $modelConfig.dupPackages) {
+              if ($null -ne $modelConfig -and $env:DRIVER_SCOPE -in @("base-and-addon", "base-only") -and $null -ne $modelConfig.PSObject.Properties["dupPackages"] -and $modelConfig.dupPackages) {
                 foreach ($dup in $modelConfig.dupPackages) {
                   if ($null -ne $dup.PSObject.Properties["pinHardwareIds"] -and $dup.pinHardwareIds) {
                     $pinnedIds += @($dup.pinHardwareIds)
@@ -579,7 +604,35 @@ jobs:
           $etfsBoot = Join-Path $isoRoot "boot\etfsboot.com"
           $efisysBoot = Join-Path $isoRoot "efi\microsoft\boot\efisys.bin"
 
-          oscdimg.exe -m -o -u2 -udfver102 -bootdata:2#p0,e,b"$etfsBoot"#pEF,e,b"$efisysBoot" "$isoRoot" "$outIso"
+          $oscdimgCandidates = @(
+            (Join-Path $env:GITHUB_WORKSPACE "Utils\oscdimg\oscdimg.exe"),
+            (Join-Path $env:GITHUB_WORKSPACE "BuildWork\Tools\oscdimg.exe")
+          )
+          $oscdimgExe = $oscdimgCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+
+          if (-not $oscdimgExe) {
+            $cmd = Get-Command oscdimg.exe -ErrorAction SilentlyContinue
+            if ($cmd) { $oscdimgExe = $cmd.Source }
+          }
+
+          if (-not $oscdimgExe) {
+            $oscdimgExe = Get-ChildItem -Path "${env:ProgramFiles(x86)}\Windows Kits" -Filter "oscdimg.exe" -Recurse -ErrorAction SilentlyContinue |
+              Select-Object -First 1 -ExpandProperty FullName
+          }
+
+          if (-not $oscdimgExe) {
+            Write-Host "oscdimg.exe not found on runner; installing Windows ADK Deployment Tools via winget..." -ForegroundColor Yellow
+            winget install --id Microsoft.WindowsADK -e --silent --accept-package-agreements --accept-source-agreements --override "/features OptionId.DeploymentTools /quiet /norestart"
+            $oscdimgExe = Get-ChildItem -Path "${env:ProgramFiles(x86)}\Windows Kits" -Filter "oscdimg.exe" -Recurse -ErrorAction SilentlyContinue |
+              Select-Object -First 1 -ExpandProperty FullName
+          }
+
+          if (-not $oscdimgExe) {
+            throw "Could not locate or install oscdimg.exe."
+          }
+
+          Write-Host "Using oscdimg.exe: $oscdimgExe" -ForegroundColor Cyan
+          & $oscdimgExe -m -o -u2 -udfver102 -bootdata:2#p0,e,b"$etfsBoot"#pEF,e,b"$efisysBoot" "$isoRoot" "$outIso"
           if (-not (Test-Path -LiteralPath $outIso)) {
             throw "oscdimg.exe failed to produce $outIso"
           }
@@ -629,6 +682,3 @@ jobs:
 
           Write-Host $md -ForegroundColor Cyan
           $md | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
-
-
-

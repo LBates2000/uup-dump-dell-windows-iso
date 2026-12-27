@@ -6,8 +6,8 @@
 
 .NOTES
     File: uup-dump-get-windows-iso.ps1
-    Version: 2026.12.25.2
-    Updated: 2026-12-25
+    Version: 2026.12.26.1
+    Updated: 2026-12-26
 #>
 
 [CmdletBinding()]
@@ -152,5 +152,13 @@ $destIso = Join-Path $DestinationDirectory $builtIso.Name
 Move-Item -Path $builtIso.FullName -Destination $destIso -Force
 Write-Host "Produced updated Windows 11 base ISO: $destIso" -ForegroundColor Green
 
-Remove-Item -Path $buildDir -Recurse -Force -ErrorAction SilentlyContinue
+# Preserve oscdimg.exe from UUP converter files into BuildWork\Tools for downstream ISO repacking
+$uupOscdimg = Get-ChildItem -Path $buildDir -Filter "oscdimg.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($uupOscdimg) {
+    $toolsDir = Join-Path $PWD "BuildWork\Tools"
+    New-Item -ItemType Directory -Path $toolsDir -Force | Out-Null
+    Copy-Item -LiteralPath $uupOscdimg.FullName -Destination (Join-Path $toolsDir "oscdimg.exe") -Force
+    Write-Host "Preserved oscdimg.exe to $toolsDir\oscdimg.exe" -ForegroundColor DarkGray
+}
 
+Remove-Item -Path $buildDir -Recurse -Force -ErrorAction SilentlyContinue
