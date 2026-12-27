@@ -1,7 +1,7 @@
 # ==============================================================================
 # File: .github/workflows/build.yml
-# Version: 2026.12.26.3
-# Updated: 2026-12-26
+# Version: 2026.12.27.2
+# Updated: 2026-12-27
 # ==============================================================================
 name: Build Windows 11 ISO with Dell Drivers
 
@@ -91,7 +91,7 @@ on:
         type: boolean
 
 env:
-  WORKFLOW_VERSION: '2026.12.26.3'
+  WORKFLOW_VERSION: '2026.12.27.2'
   TARGET_MODEL: ${{ github.event.inputs.dell_model }}
   DRIVER_SCOPE: ${{ github.event.inputs.driver_scope }}
   WIN_BUILD_INPUT: ${{ github.event.inputs.windows_build }}
@@ -644,7 +644,7 @@ jobs:
       - name: Upload Built ISO & Driver Manifest Artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: Win11-${{ github.event.inputs.dell_model }}-${env:WIN_EDITION_SLUG}-${{ github.event.inputs.driver_scope }}-${env:WIN_BUILD_LABEL}
+          name: Win11-${{ github.event.inputs.dell_model }}-${{ env.WIN_EDITION_SLUG }}-${{ github.event.inputs.driver_scope }}-${{ env.WIN_BUILD_LABEL }}
           path: |
             BuildWork\Output\*.iso
             BuildWork\Output\*.sha256
