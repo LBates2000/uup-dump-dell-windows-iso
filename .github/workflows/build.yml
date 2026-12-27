@@ -1,6 +1,6 @@
 # ==============================================================================
 # File: .github/workflows/build.yml
-# Version: 2026.12.26.2
+# Version: 2026.12.26.3
 # Updated: 2026-12-26
 # ==============================================================================
 name: Build Windows 11 ISO with Dell Drivers
@@ -91,7 +91,7 @@ on:
         type: boolean
 
 env:
-  WORKFLOW_VERSION: '2026.12.26.2'
+  WORKFLOW_VERSION: '2026.12.26.3'
   TARGET_MODEL: ${{ github.event.inputs.dell_model }}
   DRIVER_SCOPE: ${{ github.event.inputs.driver_scope }}
   WIN_BUILD_INPUT: ${{ github.event.inputs.windows_build }}
@@ -632,7 +632,8 @@ jobs:
           }
 
           Write-Host "Using oscdimg.exe: $oscdimgExe" -ForegroundColor Cyan
-          & $oscdimgExe -m -o -u2 -udfver102 -bootdata:2#p0,e,b"$etfsBoot"#pEF,e,b"$efisysBoot" "$isoRoot" "$outIso"
+          $bootDataArg = "-bootdata:2#p0,e,b$etfsBoot#pEF,e,b$efisysBoot"
+          & $oscdimgExe -m -o -u2 -udfver102 $bootDataArg "$isoRoot" "$outIso"
           if (-not (Test-Path -LiteralPath $outIso)) {
             throw "oscdimg.exe failed to produce $outIso"
           }
