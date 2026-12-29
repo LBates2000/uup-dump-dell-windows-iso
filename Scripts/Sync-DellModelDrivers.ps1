@@ -5,8 +5,8 @@
 
 .NOTES
     File: Scripts\Sync-DellModelDrivers.ps1
-    Version: 2026.12.25.10
-    Updated: 2026-12-24
+    Version: 2026.12.28.1
+    Updated: 2026-12-28
 #>
 
 [CmdletBinding(SupportsShouldProcess = $true)]
@@ -14,6 +14,10 @@ param(
     [Parameter(Mandatory = $true)]
     [ValidateSet("optiplex-790", "precision-3630", "precision-3620", "xps-8900", "xps-15-9575", "latitude-e7440", "latitude-e6530")]
     [string]$DellModel,
+
+    [Parameter(Mandatory = $false)]
+    [ValidateSet("base-and-addon", "base-only", "addon-only", "none")]
+    [string]$DriverScope = "base-and-addon",
 
     [Parameter(Mandatory = $false)]
     [string]$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path,
@@ -32,10 +36,17 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$ScriptVersion = "2026.12.25.10"
+$ScriptVersion = "2026.12.28.1"
 Write-Host "==================================================================" -ForegroundColor Cyan
 Write-Host " Script File Version : Scripts\Sync-DellModelDrivers.ps1 v$ScriptVersion" -ForegroundColor Cyan
+Write-Host " Target Dell Model   : $DellModel" -ForegroundColor Cyan
+Write-Host " Driver Scope        : $DriverScope" -ForegroundColor Cyan
 Write-Host "==================================================================" -ForegroundColor Cyan
+
+if ($DriverScope -eq "none") {
+    Write-Host "[Info] DriverScope is 'none'. Nothing to sync." -ForegroundColor Yellow
+    exit 0
+}
 
 $TotalStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
@@ -98,7 +109,10 @@ else {
 }
 
 $officialWin11 = $false
-if ($null -ne $ModelConfig.PSObject.Properties["dellWindows11Support"]) { $officialWin11 = [bool]$ModelConfig.dellWindows11Support } elseif ($null -ne $ModelConfig.PSObject.Properties["officialWin11Support"]) {
+if ($null -ne $ModelConfig.PSObject.Properties["dellWindows11Support"]) {
+    $officialWin11 = [bool]$ModelConfig.dellWindows11Support
+}
+elseif ($null -ne $ModelConfig.PSObject.Properties["officialWin11Support"]) {
     $officialWin11 = [bool]$ModelConfig.officialWin11Support
 }
 elseif ($null -ne $ModelConfig.PSObject.Properties["windows11Supported"]) {
@@ -281,7 +295,8 @@ function Expand-DellDriverPayload {
 
             $extracted = $false
             if ($null -ne $sevenZipExe) {
-                $exclusions = @("-xr!*\x86\*", "-xr!*\win32\*", "-xr!*\i386\*", "-xr!*\ia64\*", "-xr!*\arm\*", "-xr!*\arm64\*", "-xr!*.chm", "-xr!*.pdf", "-xr!*.hlp", "-xr!*.html", "-xr!*.htm"); & $sevenZipExe x $ArchivePath "-o$ExtractTargetDir" @exclusions -y 2>$null | Out-Null
+                $exclusions = @("-xr!*\x86\*", "-xr!*\win32\*", "-xr!*\i386\*", "-xr!*\ia64\*", "-xr!*\arm\*", "-xr!*\arm64\*", "-xr!*.chm", "-xr!*.pdf", "-xr!*.hlp", "-xr!*.html", "-xr!*.htm")
+                & $sevenZipExe x $ArchivePath "-o$ExtractTargetDir" @exclusions -y 2>$null | Out-Null
                 if ($LASTEXITCODE -eq 0 -and (Get-ChildItem -LiteralPath $ExtractTargetDir -Recurse -File | Measure-Object).Count -gt 0) {
                     $extracted = $true
                 }
@@ -294,7 +309,6 @@ function Expand-DellDriverPayload {
                 }
             }
 
-            # If no .inf files are visible yet, unpack any nested .exe / .msi / .cab / .zip archives before junk cleanup
             $infCount = (Get-ChildItem -LiteralPath $ExtractTargetDir -Filter "*.inf" -File -Recurse -ErrorAction SilentlyContinue | Measure-Object).Count
             if ($infCount -eq 0 -and $null -ne $sevenZipExe) {
                 $nestedArchives = Get-ChildItem -LiteralPath $ExtractTargetDir -File -Recurse | Where-Object {
@@ -387,101 +401,123 @@ function Get-InfMetadata {
     }
 }
 
-# 1. Load CatalogPC.xml and resolve all configured driver packages
-$CatalogXml = Get-CatalogXmlDocument -CacheDir $CatalogCacheDir -Refresh:$ForceRefresh
+$includeBase  = ($DriverScope -in @("base-and-addon", "base-only"))
+$includeAddon = ($DriverScope -in @("base-and-addon", "addon-only"))
+
 $ResolvedPackages = @()
 $silentArgs = "/s"
 
-if ($null -ne $ModelConfig.PSObject.Properties["cabPacks"] -and $null -ne $ModelConfig.cabPacks) { foreach ($cab in $ModelConfig.cabPacks) { $cabId = if ($null -ne $cab.PSObject.Properties["dellDriverId"]) { $cab.dellDriverId } else { $cab.id }; $cabFallback = if ($null -ne $cab.PSObject.Properties["fallbackRelativePath"]) { $cab.fallbackRelativePath } else { "" }; $meta = Resolve-DellDriverUrl -CatalogXml $CatalogXml -DellDriverId $cabId -FallbackRelativePath $cabFallback; $meta | Add-Member -NotePropertyName "Role" -NotePropertyValue "BaselineCAB"; $meta | Add-Member -NotePropertyName "TargetOs" -NotePropertyValue "Windows10"; $meta | Add-Member -NotePropertyName "PinHardwareIds" -NotePropertyValue @(); $ResolvedPackages += $meta } }; if ($null -ne $ModelConfig.PSObject.Properties["baselineCab"] -and $null -ne $ModelConfig.baselineCab) {
-    $cab = $ModelConfig.baselineCab
-    $cabId = if ($null -ne $cab.PSObject.Properties["dellDriverId"]) { $cab.dellDriverId } else { $cab.id }
-    $cabFallback = if ($null -ne $cab.PSObject.Properties["fallbackRelativePath"]) { $cab.fallbackRelativePath } else { "" }
-    $cabTargetOs = if ($null -ne $cab.PSObject.Properties["targetOs"]) { $cab.targetOs } else { "Windows10" }
+if ($includeBase) {
+    $CatalogXml = Get-CatalogXmlDocument -CacheDir $CatalogCacheDir -Refresh:$ForceRefresh
 
-    $meta = Resolve-DellDriverUrl -CatalogXml $CatalogXml -DellDriverId $cabId -FallbackRelativePath $cabFallback
-    $meta | Add-Member -NotePropertyName "Role" -NotePropertyValue "BaselineCAB"
-    $meta | Add-Member -NotePropertyName "TargetOs" -NotePropertyValue $cabTargetOs
-    $meta | Add-Member -NotePropertyName "PinHardwareIds" -NotePropertyValue @()
-    $ResolvedPackages += $meta
-}
+    if ($null -ne $ModelConfig.PSObject.Properties["cabPacks"] -and $null -ne $ModelConfig.cabPacks) {
+        foreach ($cab in $ModelConfig.cabPacks) {
+            $cabId = if ($null -ne $cab.PSObject.Properties["dellDriverId"]) { $cab.dellDriverId } else { $cab.id }
+            $cabFallback = if ($null -ne $cab.PSObject.Properties["fallbackRelativePath"]) { $cab.fallbackRelativePath } else { "" }
+            $meta = Resolve-DellDriverUrl -CatalogXml $CatalogXml -DellDriverId $cabId -FallbackRelativePath $cabFallback
+            $meta | Add-Member -NotePropertyName "Role" -NotePropertyValue "BaselineCAB"
+            $meta | Add-Member -NotePropertyName "TargetOs" -NotePropertyValue "Windows10"
+            $meta | Add-Member -NotePropertyName "PinHardwareIds" -NotePropertyValue @()
+            $ResolvedPackages += $meta
+        }
+    }
 
-if ($null -ne $ModelConfig.PSObject.Properties["dupPackages"] -and $null -ne $ModelConfig.dupPackages) {
-    foreach ($dup in $ModelConfig.dupPackages) {
-        $dupId    = if ($null -ne $dup.PSObject.Properties["dellDriverId"]) { $dup.dellDriverId } else { $dup.id }
-        $fallback = if ($null -ne $dup.PSObject.Properties["fallbackRelativePath"]) { $dup.fallbackRelativePath } else { "" }
-        $pins     = if ($null -ne $dup.PSObject.Properties["pinHardwareIds"]) { @($dup.pinHardwareIds) } else { @() }
-        $targetOs = if ($null -ne $dup.PSObject.Properties["targetOs"]) { $dup.targetOs } else { "Windows10" }
+    if ($null -ne $ModelConfig.PSObject.Properties["baselineCab"] -and $null -ne $ModelConfig.baselineCab) {
+        $cab = $ModelConfig.baselineCab
+        $cabId = if ($null -ne $cab.PSObject.Properties["dellDriverId"]) { $cab.dellDriverId } else { $cab.id }
+        $cabFallback = if ($null -ne $cab.PSObject.Properties["fallbackRelativePath"]) { $cab.fallbackRelativePath } else { "" }
+        $cabTargetOs = if ($null -ne $cab.PSObject.Properties["targetOs"]) { $cab.targetOs } else { "Windows10" }
 
-        $meta = Resolve-DellDriverUrl -CatalogXml $CatalogXml -DellDriverId $dupId -FallbackRelativePath $fallback
-        $dupRole = if ($null -ne $dup.PSObject.Properties["installMode"] -and $dup.installMode -eq "setupComplete") { "SetupCompleteExe" } else { "DUP" }; $meta | Add-Member -NotePropertyName "Role" -NotePropertyValue $dupRole
-        $meta | Add-Member -NotePropertyName "TargetOs" -NotePropertyValue $targetOs
-        $meta | Add-Member -NotePropertyName "PinHardwareIds" -NotePropertyValue $pins; $meta | Add-Member -NotePropertyName "SilentArgs" -NotePropertyValue $silentArgs
+        $meta = Resolve-DellDriverUrl -CatalogXml $CatalogXml -DellDriverId $cabId -FallbackRelativePath $cabFallback
+        $meta | Add-Member -NotePropertyName "Role" -NotePropertyValue "BaselineCAB"
+        $meta | Add-Member -NotePropertyName "TargetOs" -NotePropertyValue $cabTargetOs
+        $meta | Add-Member -NotePropertyName "PinHardwareIds" -NotePropertyValue @()
         $ResolvedPackages += $meta
     }
-}
 
-# Support alternate unified "packages" or "drivers" array schema if present in drivers.json
-foreach ($altProp in @("packages", "drivers")) {
-    if ($null -ne $ModelConfig.PSObject.Properties[$altProp] -and $null -ne $ModelConfig.$altProp) {
-        foreach ($pkgItem in $ModelConfig.$altProp) {
-            $pkgId = if ($null -ne $pkgItem.PSObject.Properties["dellDriverId"]) { $pkgItem.dellDriverId } elseif ($null -ne $pkgItem.PSObject.Properties["id"]) { $pkgItem.id } else { "" }
-            if ([string]::IsNullOrWhiteSpace($pkgId)) { continue }
-            if ($ResolvedPackages | Where-Object { $_.DellDriverId -eq $pkgId }) { continue }
+    if ($null -ne $ModelConfig.PSObject.Properties["dupPackages"] -and $null -ne $ModelConfig.dupPackages) {
+        foreach ($dup in $ModelConfig.dupPackages) {
+            $dupId    = if ($null -ne $dup.PSObject.Properties["dellDriverId"]) { $dup.dellDriverId } else { $dup.id }
+            $fallback = if ($null -ne $dup.PSObject.Properties["fallbackRelativePath"]) { $dup.fallbackRelativePath } else { "" }
+            $pins     = if ($null -ne $dup.PSObject.Properties["pinHardwareIds"]) { @($dup.pinHardwareIds) } else { @() }
+            $targetOs = if ($null -ne $dup.PSObject.Properties["targetOs"]) { $dup.targetOs } else { "Windows10" }
 
-            $fallback = if ($null -ne $pkgItem.PSObject.Properties["fallbackRelativePath"]) { $pkgItem.fallbackRelativePath } else { "" }
-            $pins     = if ($null -ne $pkgItem.PSObject.Properties["pinHardwareIds"]) { @($pkgItem.pinHardwareIds) } else { @() }
-            $targetOs = if ($null -ne $pkgItem.PSObject.Properties["targetOs"]) { $pkgItem.targetOs } else { "Windows10" }
-            $role     = if ($null -ne $pkgItem.PSObject.Properties["role"]) { $pkgItem.role } else { "Package" }
-
-            $meta = Resolve-DellDriverUrl -CatalogXml $CatalogXml -DellDriverId $pkgId -FallbackRelativePath $fallback
-            $meta | Add-Member -NotePropertyName "Role" -NotePropertyValue $role
+            $meta = Resolve-DellDriverUrl -CatalogXml $CatalogXml -DellDriverId $dupId -FallbackRelativePath $fallback
+            $dupRole = if ($null -ne $dup.PSObject.Properties["installMode"] -and $dup.installMode -eq "setupComplete") { "SetupCompleteExe" } else { "DUP" }
+            $meta | Add-Member -NotePropertyName "Role" -NotePropertyValue $dupRole
             $meta | Add-Member -NotePropertyName "TargetOs" -NotePropertyValue $targetOs
-            $meta | Add-Member -NotePropertyName "PinHardwareIds" -NotePropertyValue $pins; $meta | Add-Member -NotePropertyName "SilentArgs" -NotePropertyValue $silentArgs
+            $meta | Add-Member -NotePropertyName "PinHardwareIds" -NotePropertyValue $pins
+            $meta | Add-Member -NotePropertyName "SilentArgs" -NotePropertyValue $silentArgs
             $ResolvedPackages += $meta
+        }
+    }
+
+    foreach ($altProp in @("packages", "drivers")) {
+        if ($null -ne $ModelConfig.PSObject.Properties[$altProp] -and $null -ne $ModelConfig.$altProp) {
+            foreach ($pkgItem in $ModelConfig.$altProp) {
+                $pkgId = if ($null -ne $pkgItem.PSObject.Properties["dellDriverId"]) { $pkgItem.dellDriverId } elseif ($null -ne $pkgItem.PSObject.Properties["id"]) { $pkgItem.id } else { "" }
+                if ([string]::IsNullOrWhiteSpace($pkgId)) { continue }
+                if ($ResolvedPackages | Where-Object { $_.DellDriverId -eq $pkgId }) { continue }
+
+                $fallback = if ($null -ne $pkgItem.PSObject.Properties["fallbackRelativePath"]) { $pkgItem.fallbackRelativePath } else { "" }
+                $pins     = if ($null -ne $pkgItem.PSObject.Properties["pinHardwareIds"]) { @($pkgItem.pinHardwareIds) } else { @() }
+                $targetOs = if ($null -ne $pkgItem.PSObject.Properties["targetOs"]) { $pkgItem.targetOs } else { "Windows10" }
+                $role     = if ($null -ne $pkgItem.PSObject.Properties["role"]) { $pkgItem.role } else { "Package" }
+
+                $meta = Resolve-DellDriverUrl -CatalogXml $CatalogXml -DellDriverId $pkgId -FallbackRelativePath $fallback
+                $meta | Add-Member -NotePropertyName "Role" -NotePropertyValue $role
+                $meta | Add-Member -NotePropertyName "TargetOs" -NotePropertyValue $targetOs
+                $meta | Add-Member -NotePropertyName "PinHardwareIds" -NotePropertyValue $pins
+                $meta | Add-Member -NotePropertyName "SilentArgs" -NotePropertyValue $silentArgs
+                $ResolvedPackages += $meta
+            }
         }
     }
 }
 
-# Pre-flight HTTP HEAD verification & remote fingerprint capture
 Measure-SyncStage "1. Catalog Load" $sw; $sw = [System.Diagnostics.Stopwatch]::StartNew()
-Write-Host "[Pre-Flight] Verifying $($ResolvedPackages.Count) package URL(s) via HTTP HEAD ..." -ForegroundColor Yellow
 $ConfigSha256 = (Get-FileHash -LiteralPath $ModelConfigPath -Algorithm SHA256).Hash
 $RemoteState = @()
 
-foreach ($pkg in $ResolvedPackages) {
-    $head = Invoke-WebRequest -Uri $pkg.Url -Method Head -UseBasicParsing -ErrorAction Stop
-    $bytes = [int64]($head.Headers["Content-Length"] | Select-Object -First 1)
-    $etag  = ($head.Headers["ETag"] | Select-Object -First 1) -as [string]
-    $lmod  = ($head.Headers["Last-Modified"] | Select-Object -First 1) -as [string]
-    Write-Host ("  [OK {0}] {1} ({2} | {3}) -> {4} MB" -f $head.StatusCode, $pkg.DellDriverId, $pkg.Role, $pkg.Source, [math]::Round($bytes / 1MB, 2)) -ForegroundColor Green
+if ($includeBase -and $ResolvedPackages.Count -gt 0) {
+    Write-Host "[Pre-Flight] Verifying $($ResolvedPackages.Count) package URL(s) via HTTP HEAD ..." -ForegroundColor Yellow
+    foreach ($pkg in $ResolvedPackages) {
+        $head = Invoke-WebRequest -Uri $pkg.Url -Method Head -UseBasicParsing -ErrorAction Stop
+        $bytes = [int64]($head.Headers["Content-Length"] | Select-Object -First 1)
+        $etag  = ($head.Headers["ETag"] | Select-Object -First 1) -as [string]
+        $lmod  = ($head.Headers["Last-Modified"] | Select-Object -First 1) -as [string]
+        Write-Host ("  [OK {0}] {1} ({2} | {3}) -> {4} MB" -f $head.StatusCode, $pkg.DellDriverId, $pkg.Role, $pkg.Source, [math]::Round($bytes / 1MB, 2)) -ForegroundColor Green
 
-    $RemoteState += [PSCustomObject]@{
-        DellDriverId  = $pkg.DellDriverId
-        Role          = $pkg.Role
-        Url           = $pkg.Url
-        ExpectedHash  = $pkg.ExpectedHash
-        ContentLength = $bytes
-        ETag          = if ($etag) { $etag } else { "" }
-        LastModified  = if ($lmod) { $lmod } else { "" }
+        $RemoteState += [PSCustomObject]@{
+            DellDriverId  = $pkg.DellDriverId
+            Role          = $pkg.Role
+            Url           = $pkg.Url
+            ExpectedHash  = $pkg.ExpectedHash
+            ContentLength = $bytes
+            ETag          = if ($etag) { $etag } else { "" }
+            LastModified  = if ($lmod) { $lmod } else { "" }
+        }
     }
 }
 
 Measure-SyncStage "2. Pre-Flight HEAD" $sw
 if ($ValidateOnly) {
-    Write-Host "=== -ValidateOnly passed for $DellModel ($($ResolvedPackages.Count) package(s)) ===" -ForegroundColor Green; Write-SyncTimingSummary
+    Write-Host "=== -ValidateOnly passed for $DellModel ($($ResolvedPackages.Count) package(s)) ===" -ForegroundColor Green
+    Write-SyncTimingSummary
     exit 0
 }
 
-# Skip download & extraction if driver_hashes.json matches live HEAD state and DISM_Ready is populated
 $dismHasItems = (Get-ChildItem -LiteralPath $DismReadyDir -Force -ErrorAction SilentlyContinue | Measure-Object).Count -gt 0
 if (-not $ForceRefresh -and -not $DownloadOnly -and $dismHasItems -and (Test-Path -LiteralPath $HashesJsonPath)) {
     try {
         $cachedState = Get-Content -LiteralPath $HashesJsonPath -Raw -Encoding UTF8 | ConvertFrom-Json
-        $currentFingerprint = (@{ configSha256 = $ConfigSha256; packages = $RemoteState } | ConvertTo-Json -Depth 6 -Compress)
-        $savedFingerprint   = (@{ configSha256 = $cachedState.configSha256; packages = @($cachedState.packages) } | ConvertTo-Json -Depth 6 -Compress)
+        $cachedScope = if ($null -ne $cachedState.PSObject.Properties["driverScope"]) { $cachedState.driverScope } else { "base-and-addon" }
+        $currentFingerprint = (@{ configSha256 = $ConfigSha256; driverScope = $DriverScope; packages = $RemoteState } | ConvertTo-Json -Depth 6 -Compress)
+        $savedFingerprint   = (@{ configSha256 = $cachedState.configSha256; driverScope = $cachedScope; packages = @($cachedState.packages) } | ConvertTo-Json -Depth 6 -Compress)
 
         if ($currentFingerprint -eq $savedFingerprint) {
-            Write-Host "=== [Cache Valid] $DellModel matches driver_hashes.json; skipping download & extraction ===" -ForegroundColor Green; Write-SyncTimingSummary
+            Write-Host "=== [Cache Valid] $DellModel ($DriverScope) matches driver_hashes.json; skipping download & extraction ===" -ForegroundColor Green
+            Write-SyncTimingSummary
             exit 0
         }
     }
@@ -500,12 +536,13 @@ if ($WhatIfPreference) {
 }
 
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
-# 2. Download & verify all packages
 $DownloadedItems = @()
-foreach ($pkg in $ResolvedPackages) {
-    $localFile = Invoke-VerifiedDownload -PackageMeta $pkg -DestinationDir $DownloadsDir -Refresh:$ForceRefresh
-    $pkg | Add-Member -NotePropertyName "LocalPath" -NotePropertyValue $localFile
-    $DownloadedItems += $pkg
+if ($includeBase) {
+    foreach ($pkg in $ResolvedPackages) {
+        $localFile = Invoke-VerifiedDownload -PackageMeta $pkg -DestinationDir $DownloadsDir -Refresh:$ForceRefresh
+        $pkg | Add-Member -NotePropertyName "LocalPath" -NotePropertyValue $localFile
+        $DownloadedItems += $pkg
+    }
 }
 
 if ($DownloadOnly) {
@@ -513,20 +550,20 @@ if ($DownloadOnly) {
     exit 0
 }
 
-# 3. Extract packages and prune 32-bit / non-driver files
 $ExtractedPackageDirs = @()
-foreach ($item in ($DownloadedItems | Where-Object { $_.Role -ne "SetupCompleteExe" })) {
-    $subDir = Join-Path $ExtractedDir "$($item.DellDriverId)_$($item.Role)"
-    Expand-DellDriverPayload -ArchivePath $item.LocalPath -ExtractTargetDir $subDir
-    Remove-NonX64AndJunkFiles -RootPath $subDir
-    $ExtractedPackageDirs += [PSCustomObject]@{
-        Package = $item
-        RootDir = $subDir
+if ($includeBase) {
+    foreach ($item in ($DownloadedItems | Where-Object { $_.Role -ne "SetupCompleteExe" })) {
+        $subDir = Join-Path $ExtractedDir "$($item.DellDriverId)_$($item.Role)"
+        Expand-DellDriverPayload -ArchivePath $item.LocalPath -ExtractTargetDir $subDir
+        Remove-NonX64AndJunkFiles -RootPath $subDir
+        $ExtractedPackageDirs += [PSCustomObject]@{
+            Package = $item
+            RootDir = $subDir
+        }
     }
 }
 
 Measure-SyncStage "4. 7za Selective Extract" $sw; $sw = [System.Diagnostics.Stopwatch]::StartNew()
-# 4. Scan all extracted INFs and deduplicate by PnP Hardware ID (pinned packages win first, then newest DriverVer)
 $PinnedHwIdOwner = @{}
 foreach ($pkg in $ResolvedPackages) {
     if ($null -ne $pkg.PSObject.Properties["PinHardwareIds"] -and $pkg.PinHardwareIds) {
@@ -583,7 +620,6 @@ foreach ($winner in $BestByHwId.Values) {
 }
 
 Measure-SyncStage "5. INF Scan & Dedupe" $sw; $sw = [System.Diagnostics.Stopwatch]::StartNew()
-# 5. Rebuild DISM_Ready and Superseded_Old cleanly
 foreach ($cleanDir in @($DismReadyDir, $SupersededDir)) {
     Get-ChildItem -LiteralPath $cleanDir -Force | Remove-Item -Recurse -Force
 }
@@ -619,59 +655,59 @@ foreach ($rec in $AllInfRecords) {
     }
 }
 
-# 6. Merge shared add-ons (_SharedAddons) and model-scoped add-ons (DriverCache\<DellModel>\Addon)
-$includeShared = $true
-if ($null -ne $ModelConfig.PSObject.Properties["includeSharedAddons"]) {
-    $includeShared = [bool]$ModelConfig.includeSharedAddons
-}
+if ($includeAddon) {
+    $includeShared = $true
+    if ($null -ne $ModelConfig.PSObject.Properties["includeSharedAddons"]) {
+        $includeShared = [bool]$ModelConfig.includeSharedAddons
+    }
 
-$AddonSources = @()
-if ($includeShared -and (Test-Path -LiteralPath $SharedAddonsDir)) {
-    $AddonSources += [PSCustomObject]@{ Scope = "SharedAddon"; Path = $SharedAddonsDir; Prefix = "990_SharedAddons" }
-}
-if (Test-Path -LiteralPath $AddonStagingDir) {
-    $AddonSources += [PSCustomObject]@{ Scope = "ModelAddon"; Path = $AddonStagingDir; Prefix = "999_ModelAddon" }
-}
+    $AddonSources = @()
+    if ($includeShared -and (Test-Path -LiteralPath $SharedAddonsDir)) {
+        $AddonSources += [PSCustomObject]@{ Scope = "SharedAddon"; Path = $SharedAddonsDir; Prefix = "990_SharedAddons" }
+    }
+    if (Test-Path -LiteralPath $AddonStagingDir) {
+        $AddonSources += [PSCustomObject]@{ Scope = "ModelAddon"; Path = $AddonStagingDir; Prefix = "999_ModelAddon" }
+    }
 
-foreach ($addonSrc in $AddonSources) {
-    $addonInfs = Get-ChildItem -LiteralPath $addonSrc.Path -Filter "*.inf" -File -Recurse -ErrorAction SilentlyContinue
-    if ($addonInfs -and $addonInfs.Count -gt 0) {
-        $addonDest = Join-Path $DismReadyDir $addonSrc.Prefix
-        New-Item -ItemType Directory -Path $addonDest -Force | Out-Null
+    foreach ($addonSrc in $AddonSources) {
+        $addonInfs = Get-ChildItem -LiteralPath $addonSrc.Path -Filter "*.inf" -File -Recurse -ErrorAction SilentlyContinue
+        if ($addonInfs -and $addonInfs.Count -gt 0) {
+            $addonDest = Join-Path $DismReadyDir $addonSrc.Prefix
+            New-Item -ItemType Directory -Path $addonDest -Force | Out-Null
 
-        foreach ($addonFolder in (Get-ChildItem -LiteralPath $addonSrc.Path -Directory)) {
-            $manifestFile = Join-Path $addonFolder.FullName "addon.json"
-            $enabled = $true
-            if (Test-Path -LiteralPath $manifestFile) {
-                $m = Get-Content -LiteralPath $manifestFile -Raw | ConvertFrom-Json
-                if ($null -ne $m.PSObject.Properties["enabled"]) {
-                    $enabled = [bool]$m.enabled
+            foreach ($addonFolder in (Get-ChildItem -LiteralPath $addonSrc.Path -Directory)) {
+                $manifestFile = Join-Path $addonFolder.FullName "addon.json"
+                $enabled = $true
+                if (Test-Path -LiteralPath $manifestFile) {
+                    $m = Get-Content -LiteralPath $manifestFile -Raw | ConvertFrom-Json
+                    if ($null -ne $m.PSObject.Properties["enabled"]) {
+                        $enabled = [bool]$m.enabled
+                    }
+                }
+                if ($enabled) {
+                    Copy-Item -LiteralPath $addonFolder.FullName -Destination (Join-Path $addonDest $addonFolder.Name) -Recurse -Force
                 }
             }
-            if ($enabled) {
-                Copy-Item -LiteralPath $addonFolder.FullName -Destination (Join-Path $addonDest $addonFolder.Name) -Recurse -Force
-            }
-        }
 
-        foreach ($ainf in (Get-ChildItem -LiteralPath $addonDest -Filter "*.inf" -File -Recurse)) {
-            $ap = Get-InfMetadata -InfPath $ainf.FullName
-            $InventoryRows += [PSCustomObject]@{
-                DellModel       = $DellModel
-                Status          = "DISM_Ready"
-                SourcePackageId = $addonSrc.Scope
-                SourceRole      = $addonSrc.Scope
-                Class           = if ($ap) { $ap.Class } else { "" }
-                Provider        = if ($ap) { $ap.Provider } else { "" }
-                InfName         = $ainf.Name
-                DriverVer       = if ($ap) { $ap.DriverVerRaw } else { "" }
-                HardwareIds     = if ($ap) { ($ap.HardwareIds -join ";") } else { "" }
-                StagedPath      = $ainf.DirectoryName
+            foreach ($ainf in (Get-ChildItem -LiteralPath $addonDest -Filter "*.inf" -File -Recurse)) {
+                $ap = Get-InfMetadata -InfPath $ainf.FullName
+                $InventoryRows += [PSCustomObject]@{
+                    DellModel       = $DellModel
+                    Status          = "DISM_Ready"
+                    SourcePackageId = $addonSrc.Scope
+                    SourceRole      = $addonSrc.Scope
+                    Class           = if ($ap) { $ap.Class } else { "" }
+                    Provider        = if ($ap) { $ap.Provider } else { "" }
+                    InfName         = $ainf.Name
+                    DriverVer       = if ($ap) { $ap.DriverVerRaw } else { "" }
+                    HardwareIds     = if ($ap) { ($ap.HardwareIds -join ";") } else { "" }
+                    StagedPath      = $ainf.DirectoryName
+                }
             }
         }
     }
 }
 
-# Stage SetupCompleteExe installers directly into DISM_Ready\995_SetupCompleteInstallers
 $setupExeItems = @($DownloadedItems | Where-Object { $_.Role -eq "SetupCompleteExe" })
 if ($setupExeItems.Count -gt 0) {
     $scDir = Join-Path $DismReadyDir "995_SetupCompleteInstallers"
@@ -689,6 +725,7 @@ $InventoryRows | Export-Csv -LiteralPath $InventoryCsvPath -Encoding UTF8
 
 $hashRecord = [PSCustomObject]@{
     dellModel    = $DellModel
+    driverScope  = $DriverScope
     updatedUtc   = (Get-Date).ToUniversalTime().ToString("o")
     configSha256 = $ConfigSha256
     packages     = $RemoteState
@@ -701,7 +738,6 @@ foreach ($cleanupDir in @($DownloadsDir, $ExtractedDir)) {
     }
 }
 Write-Host "[Cleanup] Saved driver_hashes.json and purged transient Downloads/ & Extracted/ folders." -ForegroundColor DarkGray
-Measure-SyncStage "6. Stage & Cleanup" $sw; Write-Host "=== Completed Sync for $DellModel | DISM_Ready INFs: $(($InventoryRows | Where-Object { $_.Status -eq 'DISM_Ready' }).Count) | Manifest: $InventoryCsvPath ===" -ForegroundColor Green
+Measure-SyncStage "6. Stage & Cleanup" $sw
+Write-Host "=== Completed Sync for $DellModel ($DriverScope) | DISM_Ready INFs: $(($InventoryRows | Where-Object { $_.Status -eq 'DISM_Ready' }).Count) | Manifest: $InventoryCsvPath ===" -ForegroundColor Green
 Write-SyncTimingSummary
-
-
