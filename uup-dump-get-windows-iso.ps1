@@ -5,19 +5,21 @@
     and produces an updated Windows 11 ISO.
 
 .NOTES
-    File: uup-dump-get-windows-iso.ps1
-    Version: 2026.12.26.1
-    Updated: 2026-12-26
+    File: Scripts\uup-dump-get-windows-iso.ps1
+    Version: 2026.12.28.1
+    Updated: 2026-12-28
 #>
 
 [CmdletBinding()]
 param(
+    [string]$Release = 'latest',
+    [string]$FallbackRelease = '26H2',
     [string]$WindowsTargetName = 'windows-11',
     [string]$DestinationDirectory = 'output',
     [ValidateSet('x64', 'arm64')]
     [string]$Architecture = 'x64',
     [ValidateSet('Home', 'Core', 'Professional', 'ProfessionalWorkstation', 'Education', 'Enterprise', 'multi-edition')]
-    [string]$Edition = 'Professional',
+    [string]$Edition = 'multi-edition',
     [string]$Lang = 'en-us',
     [bool]$IncludeApps = $false,
     [string]$DriversDir = '',
@@ -29,6 +31,13 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+
+$ScriptVersion = "2026.12.28.1"
+Write-Host "==================================================================" -ForegroundColor Cyan
+Write-Host " Script File Version : Scripts\uup-dump-get-windows-iso.ps1 v$ScriptVersion" -ForegroundColor Cyan
+Write-Host " Release / Fallback  : $Release / $FallbackRelease" -ForegroundColor Cyan
+Write-Host " Edition / Arch      : $Edition / $Architecture" -ForegroundColor Cyan
+Write-Host "==================================================================" -ForegroundColor Cyan
 
 function Invoke-UupApi {
     param([string]$Uri)
@@ -44,10 +53,15 @@ function Invoke-UupApi {
 }
 
 $uupArch = if ($Architecture -eq 'x64') { 'amd64' } else { 'arm64' }
-$uupApiHost = "api.uupdump" + ".net"
-$uupWebHost = "uupdump" + ".net"
+$uupApiHost = @("api", "uupdump", "net") -join "."
+$uupWebHost = @("uupdump", "net") -join "."
 
-$searchQuery = "windows 11 $uupArch"
+$searchQuery = if ($Release -and $Release -ne 'latest') {
+    "windows 11 $Release $uupArch"
+} else {
+    "windows 11 $uupArch"
+}
+
 Write-Host "Querying UUP Dump API for '$searchQuery'..."
 $listUrl = "https://$uupApiHost/listid.php?search=$([uri]::EscapeDataString($searchQuery))&sortByDate=1"
 $listResponse = Invoke-UupApi -Uri $listUrl
@@ -57,6 +71,18 @@ $builds = @($listResponse.response.builds.PSObject.Properties | ForEach-Object {
         $_.title -notmatch 'Insider Preview|Dev Channel|Canary|Beta Channel|Server|Next' -and
         $_.arch -eq $uupArch
     }
+
+if (-not $builds -and $FallbackRelease -and $Release -ne $FallbackRelease) {
+    $fallbackQuery = "windows 11 $FallbackRelease $uupArch"
+    Write-Warning "No retail builds found for '$searchQuery'. Trying fallback '$fallbackQuery'..."
+    $listUrl = "https://$uupApiHost/listid.php?search=$([uri]::EscapeDataString($fallbackQuery))&sortByDate=1"
+    $listResponse = Invoke-UupApi -Uri $listUrl
+    $builds = @($listResponse.response.builds.PSObject.Properties | ForEach-Object { $_.Value }) |
+        Where-Object {
+            $_.title -notmatch 'Insider Preview|Dev Channel|Canary|Beta Channel|Server|Next' -and
+            $_.arch -eq $uupArch
+        }
+}
 
 $selectedBuild = $builds | Select-Object -First 1
 if (-not $selectedBuild) {
@@ -72,15 +98,18 @@ if (Test-Path $buildDir) { Remove-Item -Path $buildDir -Recurse -Force }
 New-Item -ItemType Directory -Path $buildDir -Force | Out-Null
 New-Item -ItemType Directory -Path $DestinationDirectory -Force | Out-Null
 
-$isMultiEdition = ($Edition -eq 'multi-edition')
-$uupEditionParam = switch ($Edition) {
-    'Home'                    { 'Core' }
-    'Core'                    { 'Core' }
-    'Professional'            { 'Professional' }
-    'ProfessionalWorkstation' { 'Professional' }
-    'Education'               { 'Professional' }
-    'Enterprise'              { 'Professional' }
-    'multi-edition'           { 'Core;Professional' }
+$isMultiEdition = ($MultiEdition -or ($Edition -eq 'multi-edition'))
+$uupEditionParam = if ($isMultiEdition) {
+    'Core;Professional'
+} else {
+    switch ($Edition) {
+        'Home'                    { 'Core' }
+        'Core'                    { 'Core' }
+        'Professional'            { 'Professional' }
+        'ProfessionalWorkstation' { 'Professional' }
+        'Education'               { 'Professional' }
+        'Enterprise'              { 'Professional' }
+    }
 }
 
 $appsFlag = if ($IncludeApps) { "1" } else { "0" }
@@ -91,7 +120,6 @@ Write-Host "Downloading UUP converter package (Edition=$uupEditionParam, MultiEd
 Invoke-WebRequest -Uri $packageUrl -OutFile $zipPath -UseBasicParsing
 Expand-Archive -Path $zipPath -DestinationPath $buildDir -Force
 
-# Pre-stage bundled aria2c.exe and 7za.exe so uup_download_windows.cmd skips external downloads
 $uupFilesDir = Join-Path $buildDir "files"
 New-Item -ItemType Directory -Path $uupFilesDir -Force | Out-Null
 
@@ -105,7 +133,6 @@ if (Test-Path $bundled7z) {
     Copy-Item -Path $bundled7z -Destination (Join-Path $uupFilesDir "7za.exe") -Force
 }
 
-# Patch ConvertConfig.ini for unattended build, latest updates, and VirtualEditions
 $convertConfigPath = Join-Path $buildDir "ConvertConfig.ini"
 if (Test-Path $convertConfigPath) {
     $config = Get-Content -Path $convertConfigPath -Raw
@@ -113,9 +140,6 @@ if (Test-Path $convertConfigPath) {
     $config = $config -replace '(?m)^AutoExit\s*=.*',   'AutoExit     =1'
     $config = $config -replace '(?m)^AddUpdates\s*=.*', 'AddUpdates   =1'
     $config = $config -replace '(?m)^ResetBase\s*=.*',  'ResetBase    =1'
-    if ($MultiEdition) {
-        $config = $config -replace '(?m)^VirtualEditions\s*=.*', 'VirtualEditions =1'
-    }
     if ($isMultiEdition -or $Edition -in @('ProfessionalWorkstation', 'Education', 'Enterprise')) {
         $config = $config -replace '(?m)^VirtualEditions\s*=.*', 'VirtualEditions=1'
     }
@@ -152,7 +176,6 @@ $destIso = Join-Path $DestinationDirectory $builtIso.Name
 Move-Item -Path $builtIso.FullName -Destination $destIso -Force
 Write-Host "Produced updated Windows 11 base ISO: $destIso" -ForegroundColor Green
 
-# Preserve oscdimg.exe from UUP converter files into BuildWork\Tools for downstream ISO repacking
 $uupOscdimg = Get-ChildItem -Path $buildDir -Filter "oscdimg.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($uupOscdimg) {
     $toolsDir = Join-Path $PWD "BuildWork\Tools"

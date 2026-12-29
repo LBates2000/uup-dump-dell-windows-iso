@@ -1,5 +1,5 @@
 # File: .github/workflows/build.yml
-# Version: v2026.12.28.2
+# Version: v2026.12.28.3
 name: Build Custom Dell Windows 11 ISO
 
 on:
@@ -57,7 +57,7 @@ on:
         type: boolean
 
 env:
-  WORKFLOW_VERSION: 'v2026.12.28.2'
+  WORKFLOW_VERSION: 'v2026.12.28.3'
   WIN_RELEASE: '26H2'
 
 jobs:
@@ -98,12 +98,10 @@ jobs:
         if: inputs.driver_scope != 'none'
         shell: pwsh
         run: |
-          $scopedStagingDir = "$env:GITHUB_WORKSPACE\BuildWork\StagedDrivers"
-          New-Item -ItemType Directory -Path $scopedStagingDir -Force | Out-Null
           & "$env:GITHUB_WORKSPACE\Scripts\Sync-DellModelDrivers.ps1" `
-            -Model "${{ inputs.dell_model }}" `
-            -Scope "${{ inputs.driver_scope }}" `
-            -OutputDir $scopedStagingDir
+            -DellModel "${{ inputs.dell_model }}" `
+            -DriverScope "${{ inputs.driver_scope }}" `
+            -RepoRoot "$env:GITHUB_WORKSPACE"
 
       - name: Extract Base ISO & Prepare Custom Media
         shell: pwsh
@@ -137,7 +135,7 @@ jobs:
           $installWim = "$isoRoot\sources\install.wim"
           $mountBoot = "$env:GITHUB_WORKSPACE\BuildWork\MountBoot"
           $mountInstall = "$env:GITHUB_WORKSPACE\BuildWork\MountInstall"
-          $stagedDrivers = "$env:GITHUB_WORKSPACE\BuildWork\StagedDrivers\DISM_Ready"
+          $stagedDrivers = "$env:GITHUB_WORKSPACE\DriverCache\${{ inputs.dell_model }}\DISM_Ready"
 
           New-Item -ItemType Directory -Path $mountBoot, $mountInstall -Force | Out-Null
 
@@ -195,6 +193,13 @@ jobs:
 
             if (("${{ inputs.driver_scope }}" -ne "none") -and (Test-Path $stagedDrivers)) {
               dism /Image:"$mountInstall" /Add-Driver /Driver:"$stagedDrivers" /Recurse /ForceUnsigned
+            }
+
+            $setupCompleteExes = "$stagedDrivers\995_SetupCompleteInstallers"
+            if (Test-Path $setupCompleteExes) {
+              $targetExes = "$mountInstall\Windows\Setup\Scripts\SetupCompleteInstallers"
+              New-Item -ItemType Directory -Path $targetExes -Force | Out-Null
+              Copy-Item -Path "$setupCompleteExes\*" -Destination $targetExes -Recurse -Force
             }
 
             $modelSetupComplete = "$env:GITHUB_WORKSPACE\Models\${{ inputs.dell_model }}\SetupComplete.cmd"
