@@ -1,6 +1,6 @@
 # ==============================================================================
 # File: .github/workflows/build.yml
-# Version: 2026.12.29.1
+# Version: 2026.12.29.2
 # Updated: 2026-12-29
 # ==============================================================================
 name: Build Windows 11 ISO with Dell Drivers
@@ -91,7 +91,7 @@ on:
         type: boolean
 
 env:
-  WORKFLOW_VERSION: '2026.12.29.1'
+  WORKFLOW_VERSION: '2026.12.29.2'
   TARGET_MODEL: ${{ github.event.inputs.dell_model }}
   DRIVER_SCOPE: ${{ github.event.inputs.driver_scope }}
   WIN_BUILD_INPUT: ${{ github.event.inputs.windows_build }}
@@ -495,6 +495,15 @@ jobs:
                 $setupCmdLines += "  call `"%WINDIR%\Setup\Scripts\ModelSetupComplete.cmd`""
                 $setupCmdLines += ")"
               }
+              $modelSetupComplete = Join-Path $env:GITHUB_WORKSPACE "Models\$env:TARGET_MODEL\SetupComplete.cmd"
+              if ($env:TARGET_MODEL -ne "generic-hardware" -and (Test-Path -LiteralPath $modelSetupComplete)) {
+                Write-Host "[SetupComplete] Appending model-specific hook: $modelSetupComplete" -ForegroundColor Cyan
+                Copy-Item -LiteralPath $modelSetupComplete -Destination (Join-Path $scriptsDest "ModelSetupComplete.cmd") -Force
+                $setupCmdLines += "if exist `"%WINDIR%\Setup\Scripts\ModelSetupComplete.cmd`" ("
+                $setupCmdLines += "  echo [SetupComplete] Running ModelSetupComplete.cmd..."
+                $setupCmdLines += "  call `"%WINDIR%\Setup\Scripts\ModelSetupComplete.cmd`""
+                $setupCmdLines += ")"
+              }
               $setupCmdLines += "echo [SetupComplete] Completed."
               $setupCmdPath = Join-Path $scriptsDest "SetupComplete.cmd"
               $setupCmdLines -join "`r`n" | Set-Content -LiteralPath $setupCmdPath -Encoding ASCII
@@ -541,10 +550,7 @@ jobs:
                   throw "Missing required script: Scripts\Invoke-ModelPartition.cmd"
                 }
                 Copy-Item -LiteralPath $invokePartSrc -Destination (Join-Path $winpeScriptsDir "Invoke-ModelPartition.cmd") -Force
-                $winpeshl = @"
-[LaunchApps]
-%SYSTEMROOT%\Setup\Scripts\Invoke-ModelPartition.cmd
-"@
+                $winpeshl = "[LaunchApps]`r`n%SYSTEMROOT%\Setup\Scripts\Invoke-ModelPartition.cmd"
                 Set-Content -LiteralPath (Join-Path $mountWim "Windows\System32\winpeshl.ini") -Value $winpeshl -Encoding ASCII
               }
               else {
