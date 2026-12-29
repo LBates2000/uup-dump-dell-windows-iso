@@ -1,0 +1,19 @@
+* text=auto eol=lf
+
+# Windows batch & XML files require CRLF (especially in WinPE cmd.exe)
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.xml text eol=crlf
+
+# PowerShell scripts
+*.ps1 text eol=crlf
+*.psm1 text eol=crlf
+*.psd1 text eol=crlf
+
+# Unix/macOS scripts & config files require LF
+*.sh text eol=lf
+*.command text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.json text eol=lf
+*.md text eol=lf
