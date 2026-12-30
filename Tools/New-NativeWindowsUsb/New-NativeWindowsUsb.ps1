@@ -1,14 +1,17 @@
 #Requires -RunAsAdministrator
 <#
 .SYNOPSIS
-    Creates a 100% native, single-partition FAT32 UEFI/GPT Windows bootable USB drive.
+    Creates a 100% native UEFI/GPT Windows bootable USB drive in either Two-Partition
+    FAT32/NTFS (FAT32 Boot + NTFS Data) or Single-Partition FAT32 (+ .swm split) mode.
 .DESCRIPTION
     Supports interactive GUI/menu selection (when launched via New-NativeWindowsUsb.cmd or with no parameters)
-    as well as automated CLI execution via -IsoPath, -DiskNumber, -SplitSizeMB, -Force, and -Eject.
-    Automatically splits install.wim >= 4 GB into .swm chunks (default 2048 MB), stages local autounattend.xml
-    and $OEM$ assets, runs a post-copy SHA-256 verification pass, flushes write caches, and safely ejects the USB drive.
+    as well as automated CLI execution via -IsoPath, -DiskNumber, -Layout, -SplitSizeMB, -Force, and -Eject.
+    - TwoPartition (Default): Creates a 1024 MB FAT32 boot partition (\efi, \boot, \sources\boot.wim, bootmgr*)
+      and an NTFS data partition holding the full unsplit install.wim / install.esd across the remaining drive space.
+    - SingleFat32: Creates a single FAT32 partition (capped at 32 GB) and automatically splits install.wim >= 4 GB
+      into .swm chunks (default 2048 MB) via native DISM.
 .NOTES
-    Version: v2026.12.29.4
+    Version: v2026.12.29.6
 #>
 
 [CmdletBinding()]
@@ -18,6 +21,10 @@ param(
 
     [Parameter(Mandatory = $false)]
     [int]$DiskNumber = -1,
+
+    [Parameter(Mandatory = $false)]
+    [ValidateSet('TwoPartition', 'SingleFat32')]
+    [string]$Layout,
 
     [Parameter(Mandatory = $false)]
     [string]$VolumeLabel = 'ESD-USB',
@@ -39,7 +46,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$ScriptVersion = 'v2026.12.29.4'
+$ScriptVersion = 'v2026.12.29.6'
 $ScriptDir     = $PSScriptRoot
 
 Write-Host "=== Native UEFI/GPT Windows USB Creator ($ScriptVersion) ===`n" -ForegroundColor Cyan
@@ -71,10 +78,10 @@ $HasAutoUnattend   = Test-Path -LiteralPath $LocalAutoUnattend -PathType Leaf
 $HasOemFolder      = Test-Path -LiteralPath $LocalOemFolder -PathType Container
 
 if ($HasAutoUnattend) {
-    Write-Host "Found asset  : autounattend.xml (will copy to USB root)" -ForegroundColor DarkCyan
+    Write-Host "Found asset  : autounattend.xml (will stage onto USB)" -ForegroundColor DarkCyan
 }
 if ($HasOemFolder) {
-    Write-Host "Found asset  : `$OEM`$ folder (will copy to USB \sources\`$OEM`$)" -ForegroundColor DarkCyan
+    Write-Host "Found asset  : `$OEM`$ folder (will stage to \sources\`$OEM`$)" -ForegroundColor DarkCyan
 }
 Write-Host ""
 
@@ -109,9 +116,26 @@ if ($DiskNumber -ge 0) {
     $targetDisk = $usbDisks[[int]$selection - 1]
 }
 
+# 3. Resolve Partition Layout (TwoPartition FAT32/NTFS vs SingleFat32)
+if ([string]::IsNullOrWhiteSpace($Layout)) {
+    Write-Host "`nSelect Partition Layout:" -ForegroundColor Cyan
+    Write-Host "  [1] Two-Partition FAT32/NTFS (UEFI/GPT: 1 GB FAT32 Boot + Full NTFS Data — no WIM splitting needed) [Default]"
+    Write-Host "  [2] Single-Partition FAT32 (UEFI/GPT: 100% FAT32 — splits install.wim >= 4 GB into $SplitSizeMB MB .swm chunks)"
+    $layoutChoice = Read-Host "Enter choice [1/2] (Press Enter for 1)"
+    if ([string]::IsNullOrWhiteSpace($layoutChoice) -or $layoutChoice.Trim() -eq '1') {
+        $Layout = 'TwoPartition'
+    } elseif ($layoutChoice.Trim() -eq '2') {
+        $Layout = 'SingleFat32'
+    } else {
+        throw "Invalid layout selection '$layoutChoice'. Aborting."
+    }
+}
+$layoutLabel = if ($Layout -eq 'TwoPartition') { 'TwoPartition (FAT32/NTFS)' } else { 'SingleFat32 (100% FAT32)' }
+Write-Host "Layout Mode  : $layoutLabel" -ForegroundColor Cyan
+
 $sizeGB = [math]::Round($targetDisk.Size / 1GB, 2)
 if (-not $Force) {
-    $confirm = Read-Host "WARNING: ALL DATA on Disk $($targetDisk.Number) ($($targetDisk.FriendlyName), $sizeGB GB) will be permanently erased! Type YES to continue"
+    $confirm = Read-Host "`nWARNING: ALL DATA on Disk $($targetDisk.Number) ($($targetDisk.FriendlyName), $sizeGB GB) will be permanently erased! Type YES to continue"
     if ($confirm -cne 'YES') {
         Write-Host "Operation cancelled." -ForegroundColor Yellow
         exit 0
@@ -120,8 +144,8 @@ if (-not $Force) {
     Write-Host "Target Disk  : Disk $($targetDisk.Number) ($($targetDisk.FriendlyName), $sizeGB GB) [-Force specified]" -ForegroundColor Yellow
 }
 
-# 3. Wipe USB drive, ensure GPT partition style, and format as single FAT32 partition (capped at 32 GB for native FAT32 support)
-Write-Host "`nWiping and formatting Disk $($targetDisk.Number) as GPT + FAT32..." -ForegroundColor Cyan
+# 4. Wipe USB drive and ensure GPT partition table
+Write-Host "`nWiping Disk $($targetDisk.Number) and configuring GPT ($layoutLabel)..." -ForegroundColor Cyan
 Clear-Disk -Number $targetDisk.Number -RemoveData -RemoveOEM -Confirm:$false -ErrorAction SilentlyContinue
 Start-Sleep -Milliseconds 500
 
@@ -132,24 +156,46 @@ if ($refreshedDisk.PartitionStyle -eq 'RAW') {
     Set-Disk -Number $targetDisk.Number -PartitionStyle GPT
 }
 
-$partParams = @{
-    DiskNumber        = $targetDisk.Number
-    AssignDriveLetter = $true
-}
-if ($targetDisk.Size -gt 32GB) {
-    $partParams['Size'] = 32GB
-    Write-Host "Drive is larger than 32 GB; sizing FAT32 partition to 32 GB (Windows native FAT32 limit)." -ForegroundColor DarkGray
-} else {
-    $partParams['UseMaximumSize'] = $true
-}
-
 $cleanLabel = if ($VolumeLabel.Length -gt 11) { $VolumeLabel.Substring(0, 11) } else { $VolumeLabel }
-$partition = New-Partition @partParams
-Format-Volume -Partition $partition -FileSystem FAT32 -NewFileSystemLabel $cleanLabel -Confirm:$false | Out-Null
-$dstDriveLetter = $partition.DriveLetter
-$dst = "${dstDriveLetter}:"
+$bootDriveLetter = $null
+$dataDriveLetter = $null
 
-# 4. Mount ISO, copy files, split install.wim if >= 4 GB, and verify SHA-256 hashes
+if ($Layout -eq 'TwoPartition') {
+    # Partition 1: 1024 MB FAT32 Boot Partition (holds \efi, \boot, \sources\boot.wim, bootmgr*)
+    $bootPart = New-Partition -DiskNumber $targetDisk.Number -Size 1024MB -AssignDriveLetter
+    Format-Volume -Partition $bootPart -FileSystem FAT32 -NewFileSystemLabel "BOOT-UEFI" -Confirm:$false | Out-Null
+    $bootDriveLetter = $bootPart.DriveLetter
+
+    # Partition 2: Remaining space formatted as NTFS (holds full ISO contents including >4 GB install.wim/esd)
+    $dataPart = New-Partition -DiskNumber $targetDisk.Number -UseMaximumSize -AssignDriveLetter
+    Format-Volume -Partition $dataPart -FileSystem NTFS -NewFileSystemLabel $cleanLabel -Confirm:$false | Out-Null
+    $dataDriveLetter = $dataPart.DriveLetter
+
+    Write-Host "Created Boot Partition : ${bootDriveLetter}: (1024 MB FAT32)" -ForegroundColor DarkGray
+    Write-Host "Created Data Partition : ${dataDriveLetter}: (NTFS, full remaining capacity)" -ForegroundColor DarkGray
+} else {
+    # Single-Partition FAT32 (capped at 32 GB for Windows native FAT32 support)
+    $partParams = @{
+        DiskNumber        = $targetDisk.Number
+        AssignDriveLetter = $true
+    }
+    if ($targetDisk.Size -gt 32GB) {
+        $partParams['Size'] = 32GB
+        Write-Host "Drive is larger than 32 GB; sizing FAT32 partition to 32 GB (Windows native FAT32 limit)." -ForegroundColor DarkGray
+    } else {
+        $partParams['UseMaximumSize'] = $true
+    }
+
+    $partition = New-Partition @partParams
+    Format-Volume -Partition $partition -FileSystem FAT32 -NewFileSystemLabel $cleanLabel -Confirm:$false | Out-Null
+    $dataDriveLetter = $partition.DriveLetter
+    $bootDriveLetter = $dataDriveLetter
+}
+
+$bootDst = "${bootDriveLetter}:"
+$dataDst = "${dataDriveLetter}:"
+
+# 5. Mount ISO, copy files according to layout, stage assets, and verify SHA-256 hashes
 $iso = Mount-DiskImage -ImagePath $IsoPath -PassThru
 try {
     $src     = "$((Get-Volume -DiskImage $iso).DriveLetter):"
@@ -157,71 +203,110 @@ try {
     $esdPath = Join-Path $src "sources\install.esd"
     $isSplit = $false
 
-    if (Test-Path -LiteralPath $wimPath) {
-        $wimSize = (Get-Item -LiteralPath $wimPath).Length
-        if ($wimSize -ge 4GB) {
-            $isSplit = $true
-            Write-Host "Copying setup files (excluding install.wim) to $dst..." -ForegroundColor Cyan
-            robocopy "$src\" "$dst\" /E /XF install.wim | Out-Null
-            if ($LASTEXITCODE -ge 8) { throw "Robocopy failed with exit code $LASTEXITCODE." }
+    if ($Layout -eq 'TwoPartition') {
+        # Populate FAT32 boot partition with UEFI/BIOS boot files + sources\boot.wim
+        Write-Host "Copying UEFI boot files and sources\boot.wim to $bootDst (FAT32)..." -ForegroundColor Cyan
+        foreach ($bootFolder in @('boot', 'efi')) {
+            $srcFolder = Join-Path $src $bootFolder
+            if (Test-Path -LiteralPath $srcFolder -PathType Container) {
+                robocopy "$srcFolder" "$bootDst\$bootFolder" /E | Out-Null
+                if ($LASTEXITCODE -ge 8) { throw "Robocopy failed copying $bootFolder to $bootDst (exit code $LASTEXITCODE)." }
+            }
+        }
+        foreach ($bootFile in @('bootmgr', 'bootmgr.efi')) {
+            $srcFile = Join-Path $src $bootFile
+            if (Test-Path -LiteralPath $srcFile -PathType Leaf) {
+                Copy-Item -LiteralPath $srcFile -Destination "$bootDst\$bootFile" -Force
+            }
+        }
+        $srcBootWim = Join-Path $src "sources\boot.wim"
+        if (-not (Test-Path -LiteralPath $srcBootWim -PathType Leaf)) {
+            throw "Could not find sources\boot.wim inside the selected ISO."
+        }
+        New-Item -ItemType Directory -Path "$bootDst\sources" -Force | Out-Null
+        Copy-Item -LiteralPath $srcBootWim -Destination "$bootDst\sources\boot.wim" -Force
 
-            Write-Host "Splitting $([math]::Round($wimSize / 1GB, 2)) GB install.wim into $SplitSizeMB MB .swm chunks on $dst..." -ForegroundColor Cyan
-            dism /Split-Image /ImageFile:"$wimPath" /SWMFile:"$dst\sources\install.swm" /FileSize:$SplitSizeMB
-            if ($LASTEXITCODE -ne 0) { throw "DISM /Split-Image failed with exit code $LASTEXITCODE." }
-        } else {
-            Write-Host "Copying all setup files to $dst..." -ForegroundColor Cyan
-            robocopy "$src\" "$dst\" /E | Out-Null
-            if ($LASTEXITCODE -ge 8) { throw "Robocopy failed with exit code $LASTEXITCODE." }
-        }
-    } elseif (Test-Path -LiteralPath $esdPath) {
-        $esdSize = (Get-Item -LiteralPath $esdPath).Length
-        if ($esdSize -ge 4GB) {
-            throw "sources\install.esd is $([math]::Round($esdSize / 1GB, 2)) GB (>= 4 GB FAT32 limit) and cannot be split directly without converting to WIM first."
-        }
-        Write-Host "Copying all setup files (install.esd) to $dst..." -ForegroundColor Cyan
-        robocopy "$src\" "$dst\" /E | Out-Null
-        if ($LASTEXITCODE -ge 8) { throw "Robocopy failed with exit code $LASTEXITCODE." }
+        # Copy complete ISO contents (including unsplit >4 GB install.wim / install.esd) to NTFS partition
+        Write-Host "Copying full Windows setup files to $dataDst (NTFS)..." -ForegroundColor Cyan
+        robocopy "$src\" "$dataDst\" /E | Out-Null
+        if ($LASTEXITCODE -ge 8) { throw "Robocopy failed copying setup files to $dataDst (exit code $LASTEXITCODE)." }
     } else {
-        throw "Could not find sources\install.wim or sources\install.esd inside the selected ISO."
+        # SingleFat32 layout: split install.wim >= 4 GB into .swm chunks
+        if (Test-Path -LiteralPath $wimPath) {
+            $wimSize = (Get-Item -LiteralPath $wimPath).Length
+            if ($wimSize -ge 4GB) {
+                $isSplit = $true
+                Write-Host "Copying setup files (excluding install.wim) to $dataDst..." -ForegroundColor Cyan
+                robocopy "$src\" "$dataDst\" /E /XF install.wim | Out-Null
+                if ($LASTEXITCODE -ge 8) { throw "Robocopy failed with exit code $LASTEXITCODE." }
+
+                Write-Host "Splitting $([math]::Round($wimSize / 1GB, 2)) GB install.wim into $SplitSizeMB MB .swm chunks on $dataDst..." -ForegroundColor Cyan
+                dism /Split-Image /ImageFile:"$wimPath" /SWMFile:"$dataDst\sources\install.swm" /FileSize:$SplitSizeMB
+                if ($LASTEXITCODE -ne 0) { throw "DISM /Split-Image failed with exit code $LASTEXITCODE." }
+            } else {
+                Write-Host "Copying all setup files to $dataDst..." -ForegroundColor Cyan
+                robocopy "$src\" "$dataDst\" /E | Out-Null
+                if ($LASTEXITCODE -ge 8) { throw "Robocopy failed with exit code $LASTEXITCODE." }
+            }
+        } elseif (Test-Path -LiteralPath $esdPath) {
+            $esdSize = (Get-Item -LiteralPath $esdPath).Length
+            if ($esdSize -ge 4GB) {
+                throw "sources\install.esd is $([math]::Round($esdSize / 1GB, 2)) GB (>= 4 GB FAT32 limit). Re-run using -Layout TwoPartition instead."
+            }
+            Write-Host "Copying all setup files (install.esd) to $dataDst..." -ForegroundColor Cyan
+            robocopy "$src\" "$dataDst\" /E | Out-Null
+            if ($LASTEXITCODE -ge 8) { throw "Robocopy failed with exit code $LASTEXITCODE." }
+        } else {
+            throw "Could not find sources\install.wim or sources\install.esd inside the selected ISO."
+        }
     }
 
-    # 5. Optional post-copy staging (autounattend.xml and $OEM$)
+    # 6. Optional post-copy staging (autounattend.xml and $OEM$)
     if ($HasAutoUnattend) {
-        Write-Host "Staging autounattend.xml to $dst\autounattend.xml..." -ForegroundColor Cyan
-        Copy-Item -LiteralPath $LocalAutoUnattend -Destination "$dst\autounattend.xml" -Force
+        # In TwoPartition mode, stage autounattend.xml on both Boot (WinPE phase) and Data partitions so Setup finds it regardless
+        $unattendTargets = if ($Layout -eq 'TwoPartition') { @($bootDst, $dataDst) } else { @($dataDst) }
+        foreach ($tRoot in $unattendTargets) {
+            Write-Host "Staging autounattend.xml to $tRoot\autounattend.xml..." -ForegroundColor Cyan
+            Copy-Item -LiteralPath $LocalAutoUnattend -Destination "$tRoot\autounattend.xml" -Force
+        }
     }
     if ($HasOemFolder) {
-        $dstOem = "$dst\sources\`$OEM`$"
+        $dstOem = "$dataDst\sources\`$OEM`$"
         Write-Host "Staging `$OEM`$ folder to $dstOem..." -ForegroundColor Cyan
         robocopy "$LocalOemFolder" "$dstOem" /E | Out-Null
         if ($LASTEXITCODE -ge 8) { throw "Robocopy failed while copying `$OEM`$ folder (exit code $LASTEXITCODE)." }
     }
 
-    # Flush file system write cache before verification so hashes read directly from USB media
-    Write-Host "`nFlushing write cache to $dst..." -ForegroundColor DarkGray
-    Write-VolumeCache -DriveLetter $dstDriveLetter
+    # Flush file system write caches before verification so hashes read directly from USB media
+    Write-Host "`nFlushing write cache..." -ForegroundColor DarkGray
+    Write-VolumeCache -DriveLetter $bootDriveLetter
+    if ($dataDriveLetter -ne $bootDriveLetter) {
+        Write-VolumeCache -DriveLetter $dataDriveLetter
+    }
 
-    # 6. Post-copy SHA-256 verification pass
+    # 7. Post-copy SHA-256 verification pass
     if (-not $SkipVerify) {
         Write-Host "Running post-copy SHA-256 verification pass..." -ForegroundColor Cyan
 
-        # Verify boot.wim source vs destination
+        # Verify boot.wim on boot partition (and data partition if TwoPartition)
         $srcBootWim = Join-Path $src "sources\boot.wim"
-        $dstBootWim = Join-Path $dst "sources\boot.wim"
-        if ((Test-Path -LiteralPath $srcBootWim) -and (Test-Path -LiteralPath $dstBootWim)) {
-            $hSrc = (Get-FileHash -LiteralPath $srcBootWim -Algorithm SHA256).Hash
-            $hDst = (Get-FileHash -LiteralPath $dstBootWim -Algorithm SHA256).Hash
-            if ($hSrc -ne $hDst) {
-                throw "SHA-256 mismatch on sources\boot.wim! Expected $hSrc, got $hDst"
+        if (Test-Path -LiteralPath $srcBootWim) {
+            $hSrcBoot = (Get-FileHash -LiteralPath $srcBootWim -Algorithm SHA256).Hash
+            $bootWimTargets = if ($Layout -eq 'TwoPartition') { @("$bootDst\sources\boot.wim", "$dataDst\sources\boot.wim") } else { @("$dataDst\sources\boot.wim") }
+            foreach ($bwTarget in $bootWimTargets) {
+                $hDstBoot = (Get-FileHash -LiteralPath $bwTarget -Algorithm SHA256).Hash
+                if ($hSrcBoot -ne $hDstBoot) {
+                    throw "SHA-256 mismatch on $bwTarget! Expected $hSrcBoot, got $hDstBoot"
+                }
+                Write-Host ("  [OK] {0,-26} -> {1}" -f $bwTarget, $hDstBoot) -ForegroundColor Green
             }
-            Write-Host "  [OK] sources\boot.wim      -> $hDst" -ForegroundColor Green
         }
 
         if ($isSplit) {
             # Verify generated .swm chunks are readable, non-empty, and report their SHA-256 hashes + total size
-            $swmFiles = @(Get-ChildItem -LiteralPath "$dst\sources" -Filter "install*.swm" | Sort-Object Name)
+            $swmFiles = @(Get-ChildItem -LiteralPath "$dataDst\sources" -Filter "install*.swm" | Sort-Object Name)
             if ($swmFiles.Count -lt 2) {
-                throw "Expected multiple split .swm files on $dst\sources, found $($swmFiles.Count)."
+                throw "Expected multiple split .swm files on $dataDst\sources, found $($swmFiles.Count)."
             }
             $totalSwmBytes = 0L
             foreach ($swm in $swmFiles) {
@@ -231,34 +316,37 @@ try {
                 $totalSwmBytes += $swm.Length
                 $hSwm = (Get-FileHash -LiteralPath $swm.FullName -Algorithm SHA256).Hash
                 $swmMB = [math]::Round($swm.Length / 1MB, 1)
-                Write-Host ("  [OK] sources\{0,-13} ({1,6} MB) -> {2}" -f $swm.Name, $swmMB, $hSwm) -ForegroundColor Green
+                Write-Host ("  [OK] {0}\sources\{1,-13} ({2,6} MB) -> {3}" -f $dataDst, $swm.Name, $swmMB, $hSwm) -ForegroundColor Green
             }
             Write-Host ("       Split set verified: {0} chunks totaling {1} GB (source install.wim: {2} GB)" -f `
                 $swmFiles.Count, [math]::Round($totalSwmBytes / 1GB, 2), [math]::Round($wimSize / 1GB, 2)) -ForegroundColor DarkGray
         } elseif (Test-Path -LiteralPath $wimPath) {
             $hSrc = (Get-FileHash -LiteralPath $wimPath -Algorithm SHA256).Hash
-            $hDst = (Get-FileHash -LiteralPath "$dst\sources\install.wim" -Algorithm SHA256).Hash
-            if ($hSrc -ne $hDst) { throw "SHA-256 mismatch on sources\install.wim!" }
-            Write-Host "  [OK] sources\install.wim   -> $hDst" -ForegroundColor Green
+            $hDst = (Get-FileHash -LiteralPath "$dataDst\sources\install.wim" -Algorithm SHA256).Hash
+            if ($hSrc -ne $hDst) { throw "SHA-256 mismatch on $dataDst\sources\install.wim!" }
+            Write-Host ("  [OK] {0}\sources\install.wim   -> {1}" -f $dataDst, $hDst) -ForegroundColor Green
         } elseif (Test-Path -LiteralPath $esdPath) {
             $hSrc = (Get-FileHash -LiteralPath $esdPath -Algorithm SHA256).Hash
-            $hDst = (Get-FileHash -LiteralPath "$dst\sources\install.esd" -Algorithm SHA256).Hash
-            if ($hSrc -ne $hDst) { throw "SHA-256 mismatch on sources\install.esd!" }
-            Write-Host "  [OK] sources\install.esd   -> $hDst" -ForegroundColor Green
+            $hDst = (Get-FileHash -LiteralPath "$dataDst\sources\install.esd" -Algorithm SHA256).Hash
+            if ($hSrc -ne $hDst) { throw "SHA-256 mismatch on $dataDst\sources\install.esd!" }
+            Write-Host ("  [OK] {0}\sources\install.esd   -> {1}" -f $dataDst, $hDst) -ForegroundColor Green
         }
 
         if ($HasAutoUnattend) {
             $hSrc = (Get-FileHash -LiteralPath $LocalAutoUnattend -Algorithm SHA256).Hash
-            $hDst = (Get-FileHash -LiteralPath "$dst\autounattend.xml" -Algorithm SHA256).Hash
-            if ($hSrc -ne $hDst) { throw "SHA-256 mismatch on autounattend.xml!" }
-            Write-Host "  [OK] autounattend.xml      -> $hDst" -ForegroundColor Green
+            $unattendTargets = if ($Layout -eq 'TwoPartition') { @("$bootDst\autounattend.xml", "$dataDst\autounattend.xml") } else { @("$dataDst\autounattend.xml") }
+            foreach ($uTarget in $unattendTargets) {
+                $hDst = (Get-FileHash -LiteralPath $uTarget -Algorithm SHA256).Hash
+                if ($hSrc -ne $hDst) { throw "SHA-256 mismatch on $uTarget!" }
+                Write-Host ("  [OK] {0,-26} -> {1}" -f $uTarget, $hDst) -ForegroundColor Green
+            }
         }
 
         if ($HasOemFolder) {
             $oemSrcFiles = @(Get-ChildItem -LiteralPath $LocalOemFolder -Recurse -File)
             foreach ($f in $oemSrcFiles) {
                 $rel = $f.FullName.Substring($LocalOemFolder.Length)
-                $dstFile = Join-Path "$dst\sources\`$OEM`$" $rel
+                $dstFile = Join-Path "$dataDst\sources\`$OEM`$" $rel
                 if (-not (Test-Path -LiteralPath $dstFile -PathType Leaf)) {
                     throw "Missing staged `$OEM`$ file on USB: $dstFile"
                 }
@@ -274,14 +362,18 @@ finally {
     Dismount-DiskImage -ImagePath $iso.ImagePath | Out-Null
 }
 
-Write-Host "`nSuccess! Native single-partition FAT32 Windows USB ($ScriptVersion) is ready at $dst" -ForegroundColor Green
+if ($Layout -eq 'TwoPartition') {
+    Write-Host "`nSuccess! Native Two-Partition FAT32/NTFS UEFI/GPT Windows USB ($ScriptVersion) is ready ($bootDst FAT32 Boot + $dataDst NTFS Data)" -ForegroundColor Green
+} else {
+    Write-Host "`nSuccess! Native Single-Partition FAT32 UEFI/GPT Windows USB ($ScriptVersion) is ready at $dataDst" -ForegroundColor Green
+}
 
-# 7. Safe eject (automatic if -Eject specified, otherwise interactive prompt)
+# 8. Safe eject (automatic if -Eject specified, otherwise interactive prompt)
 $doEject = $false
 if ($Eject) {
     $doEject = $true
 } elseif (-not $Force) {
-    $ejectChoice = Read-Host "`nSafely eject $dst ($($targetDisk.FriendlyName)) now? [Y/n]"
+    $ejectChoice = Read-Host "`nSafely eject Disk $($targetDisk.Number) ($($targetDisk.FriendlyName)) now? [Y/n]"
     if ([string]::IsNullOrWhiteSpace($ejectChoice) -or $ejectChoice -match '^(y|yes)$') {
         $doEject = $true
     }
@@ -290,16 +382,16 @@ if ($Eject) {
 if ($doEject) {
     try {
         $shellApp  = New-Object -ComObject Shell.Application
-        $driveItem = $shellApp.Namespace(17).ParseName($dst)
+        $driveItem = $shellApp.Namespace(17).ParseName($bootDst)
         if ($null -ne $driveItem) {
             $driveItem.InvokeVerb("Eject")
             Start-Sleep -Seconds 2
-            Write-Host "Eject command sent to $dst. It is safe to unplug the USB drive." -ForegroundColor Green
+            Write-Host "Eject command sent to Disk $($targetDisk.Number). It is safe to unplug the USB drive." -ForegroundColor Green
         } else {
-            Write-Warning "Could not locate $dst in Shell namespace; please eject manually via the system tray."
+            Write-Warning "Could not locate $bootDst in Shell namespace; please eject manually via the system tray."
         }
     }
     catch {
-        Write-Warning "Safe eject encountered an issue ($($_.Exception.Message)). Please eject $dst via the system tray."
+        Write-Warning "Safe eject encountered an issue ($($_.Exception.Message)). Please eject via the system tray."
     }
 }
