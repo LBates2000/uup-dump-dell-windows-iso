@@ -1,6 +1,6 @@
 # Project Handoff & Architecture Specification: `uup-dump-dell-windows-iso`
 
-> **Document Version:** `2026.12.29.1`  
+> **Document Version:** `2026.12.29.2`  
 > **Repository State Captured:** All workflows, scripts, manifests, and utilities as of `2026-12-29`  
 > **Purpose:** Authoritative technical reference for future AI agents (GitHub Copilot, VS Code Agent Mode, or external LLM assistants) and maintainers working on this repository.
 
@@ -94,3 +94,42 @@ Future agents **must** adhere to these project rules:
 4. **No Outer Quotes Around `-bootdata` in `oscdimg.exe`:** Pass `-bootdata:2#p0,e,b$etfsBoot#pEF,e,b$efisysBoot` as an unquoted argument string; wrapping `-bootdata:...` in inner quotes causes `oscdimg.exe` error `123`.
 5. **Preserve Interactive GUI & Standalone Design in `Tools\New-NativeWindowsUsb\`:** Do **not** refactor `New-NativeWindowsUsb.ps1` to remove `Write-Host`, `OpenFileDialog`, `Read-Host`, or `DISM /Split-Image` (`2048` MB default). Keep `.cmd` and `.ps1` together in `Tools\New-NativeWindowsUsb\`, and keep `Tools/New-NativeWindowsUsb/autounattend.xml` and `$OEM$/` gitignored.
 6. **File Versioning & Commit Messages:** Increment version stamps (`vYYYY.MM.DD.N` or `YYYY.MM.DD.N`) in file headers whenever modifying scripts or workflows, and always provide a clear Git commit message alongside file updates.
+
+---
+
+## 6. Quick-Start Troubleshooting Checklist
+
+Use this checklist to diagnose and resolve the most common issues across GitHub Actions builds, driver syncing, and USB deployment:
+
+### A. GitHub Actions Workflow (`build.yml` / `build-base-iso.yml`)
+* **UUP Dump API Lookup Fails or Returns Empty Build List:**
+  * *Cause:* Temporary UUP dump rate-limiting or transient API downtime.
+  * *Fix:* `build.yml` automatically falls back to `26H2`. Re-run the workflow after a few minutes or enter an explicit build number (e.g., `26200` or `26300`) in `windows_build`.
+* **`oscdimg.exe` Not Found or Exits with Error `123`:**
+  * *Cause:* `oscdimg.exe` is missing from `Utils\oscdimg\` and `BuildWork\Tools\`, or `-bootdata` contains inner quotes around `$etfsBoot` / `$efisysBoot`.
+  * *Fix:* Verify `build.yml` falls back to `winget install --id Microsoft.WindowsADK` and keep `$bootDataArg = "-bootdata:2#p0,e,b$etfsBoot#pEF,e,b$efisysBoot"` free of inner quotes.
+* **`actions/upload-artifact` Fails with Invalid Artifact Name:**
+  * *Cause:* Colons (`:`), quotes, or unexpanded `${env:...}` syntax in the `name:` field.
+  * *Fix:* Use `${{ env.VAR_NAME }}` GitHub Actions expression syntax and stick to alphanumeric characters, hyphens, underscores, and dots.
+
+### B. Dell Driver Sync (`Sync-DellModelDrivers.ps1`)
+* **HTTP `403 Forbidden` or `404 Not Found` on a Dell Package:**
+  * *Cause:* Pointing at a `www.dell.com/support/...` webpage instead of `downloads.dell.com`, or an outdated `fallbackRelativePath` after Dell superseded a package.
+  * *Fix:* Run `.\Scripts\Sync-DellModelDrivers.ps1 -DellModel <model> -ValidateOnly -ForceRefresh` to refresh `CatalogPC.cab` / `DriverPackCatalog.cab` and verify the resolved `downloads.dell.com` URL via HTTP `HEAD`.
+* **Newer Generic Intel MEI Driver Overwrites Legacy Dell `heci.inf` on OptiPlex 790:**
+  * *Cause:* `pinHardwareIds` missing from `Models\optiplex-790\drivers.json` (`MPGY4`) or `SetupComplete.cmd` failed to apply `DenyDeviceIDs` policies.
+  * *Fix:* Check `%SystemRoot%\Temp\OptiPlex790_SetupComplete.log` on the target machine and verify `HKLM\SOFTWARE\Policies\Microsoft\Windows\DeviceInstall\Restrictions\DenyDeviceIDs` lists `PCI\VEN_8086&DEV_1C3A` and `PCI\VEN_8086&DEV_1C3D`.
+* **dGPU Hides Intel iGPU During `Inspect-DellSystemHardware.ps1 -Mode Base`:**
+  * *Cause:* Dell BIOS automatically disables onboard Intel graphics when a PCIe discrete GPU is installed unless Multi-Display is enabled.
+  * *Fix:* Remove the discrete GPU (or enable Intel Multi-Display in BIOS) before running `-Mode Base`, then reinstall the dGPU and run `-Mode Addon`.
+
+### C. Native UEFI USB Creator (`Tools\New-NativeWindowsUsb\`)
+* **File Explorer ISO Picker Dialog Does Not Appear or Hangs Behind Windows:**
+  * *Cause:* Running `New-NativeWindowsUsb.ps1` from a PowerShell session started in MTA mode instead of STA mode.
+  * *Fix:* Always launch via **`New-NativeWindowsUsb.cmd`** (which passes `-STA` and elevates via UAC) or pass `-IsoPath "C:\Path\To\File.iso"` on the command line.
+* **`Format-Volume` Fails on 64 GB / 128 GB USB Flash Drives:**
+  * *Cause:* Windows' native FAT32 formatter enforces a 32 GB maximum volume size.
+  * *Fix:* `New-NativeWindowsUsb.ps1` automatically caps the FAT32 partition at `32GB` whenever `$targetDisk.Size -gt 32GB`. Do not remove that `32GB` cap.
+* **Target PC Fails to Boot from the Created USB Stick:**
+  * *Cause:* Target system BIOS is set to **Legacy / CSM** instead of **UEFI**, or Secure Boot is blocking an unsigned third-party driver/bootloader.
+  * *Fix:* Enable **UEFI Boot** in the target PC's BIOS (`F2` / `F12` boot menu) and disable Legacy Option ROMs. Because `New-NativeWindowsUsb` uses a single native FAT32 partition and Microsoft's signed `/efi/boot/bootx64.efi`, it boots natively under UEFI without `UEFI:NTFS`.
