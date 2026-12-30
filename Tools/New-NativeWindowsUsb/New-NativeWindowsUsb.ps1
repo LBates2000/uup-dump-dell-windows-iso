@@ -1,4 +1,4 @@
-#Requires -RunAsAdministrator
+﻿#Requires -RunAsAdministrator
 <#
 .SYNOPSIS
     Creates a 100% native UEFI/GPT Windows bootable USB drive in either Two-Partition
@@ -119,8 +119,8 @@ if ($DiskNumber -ge 0) {
 # 3. Resolve Partition Layout (TwoPartition FAT32/NTFS vs SingleFat32)
 if ([string]::IsNullOrWhiteSpace($Layout)) {
     Write-Host "`nSelect Partition Layout:" -ForegroundColor Cyan
-    Write-Host "  [1] Two-Partition FAT32/NTFS (UEFI/GPT: 1 GB FAT32 Boot + Full NTFS Data — no WIM splitting needed) [Default]"
-    Write-Host "  [2] Single-Partition FAT32 (UEFI/GPT: 100% FAT32 — splits install.wim >= 4 GB into $SplitSizeMB MB .swm chunks)"
+    Write-Host "  [1] Two-Partition FAT32/NTFS (UEFI/GPT: 1 GB FAT32 Boot + Full NTFS Data - no WIM splitting needed) [Default]"
+    Write-Host "  [2] Single-Partition FAT32 (UEFI/GPT: 100% FAT32 - splits install.wim >= 4 GB into $SplitSizeMB MB .swm chunks)"
     $layoutChoice = Read-Host "Enter choice [1/2] (Press Enter for 1)"
     if ([string]::IsNullOrWhiteSpace($layoutChoice) -or $layoutChoice.Trim() -eq '1') {
         $Layout = 'TwoPartition'
