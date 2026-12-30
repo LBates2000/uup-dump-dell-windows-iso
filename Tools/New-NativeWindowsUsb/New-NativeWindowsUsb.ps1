@@ -1,4 +1,4 @@
-﻿#Requires -RunAsAdministrator
+#Requires -RunAsAdministrator
 <#
 .SYNOPSIS
     Creates a 100% native, single-partition FAT32 UEFI/GPT Windows bootable USB drive.
@@ -8,7 +8,7 @@
     Automatically splits install.wim >= 4 GB into .swm chunks (default 2048 MB), stages local autounattend.xml
     and $OEM$ assets, runs a post-copy SHA-256 verification pass, flushes write caches, and safely ejects the USB drive.
 .NOTES
-    Version: v2026.12.29.3
+    Version: v2026.12.29.4
 #>
 
 [CmdletBinding()]
@@ -39,7 +39,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$ScriptVersion = 'v2026.12.29.3'
+$ScriptVersion = 'v2026.12.29.4'
 $ScriptDir     = $PSScriptRoot
 
 Write-Host "=== Native UEFI/GPT Windows USB Creator ($ScriptVersion) ===`n" -ForegroundColor Cyan
@@ -120,10 +120,17 @@ if (-not $Force) {
     Write-Host "Target Disk  : Disk $($targetDisk.Number) ($($targetDisk.FriendlyName), $sizeGB GB) [-Force specified]" -ForegroundColor Yellow
 }
 
-# 3. Wipe USB drive, initialize as GPT, and format as single FAT32 partition (capped at 32 GB for native FAT32 support)
+# 3. Wipe USB drive, ensure GPT partition style, and format as single FAT32 partition (capped at 32 GB for native FAT32 support)
 Write-Host "`nWiping and formatting Disk $($targetDisk.Number) as GPT + FAT32..." -ForegroundColor Cyan
-Clear-Disk -Number $targetDisk.Number -RemoveData -RemoveOEM -Confirm:$false
-Initialize-Disk -Number $targetDisk.Number -PartitionStyle GPT
+Clear-Disk -Number $targetDisk.Number -RemoveData -RemoveOEM -Confirm:$false -ErrorAction SilentlyContinue
+Start-Sleep -Milliseconds 500
+
+$refreshedDisk = Get-Disk -Number $targetDisk.Number
+if ($refreshedDisk.PartitionStyle -eq 'RAW') {
+    Initialize-Disk -Number $targetDisk.Number -PartitionStyle GPT
+} elseif ($refreshedDisk.PartitionStyle -ne 'GPT') {
+    Set-Disk -Number $targetDisk.Number -PartitionStyle GPT
+}
 
 $partParams = @{
     DiskNumber        = $targetDisk.Number
@@ -257,9 +264,7 @@ try {
                 }
                 $hSrc = (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash
                 $hDst = (Get-FileHash -LiteralPath $dstFile -Algorithm SHA256).Hash
-                if ($hSrc -ne $hDst) {
-                    throw "SHA-256 mismatch on `$OEM`$ file: $rel"
-                }
+                if ($hSrc -ne $hDst) { throw "SHA-256 mismatch on `$OEM`$ file: $rel" }
             }
             Write-Host "  [OK] `$OEM`$ staged files    -> Verified $($oemSrcFiles.Count) file(s)" -ForegroundColor Green
         }
