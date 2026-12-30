@@ -15,3 +15,7 @@ DriverCache/*/Superseded_Old/
 DriverCache/*/driver_inventory.csv
 BuildWork/
 DriverCache/*/driver_hashes.json
+
+# Local staging assets for Tools/New-NativeWindowsUsb
+Tools/New-NativeWindowsUsb/autounattend.xml
+Tools/New-NativeWindowsUsb/$OEM$/
