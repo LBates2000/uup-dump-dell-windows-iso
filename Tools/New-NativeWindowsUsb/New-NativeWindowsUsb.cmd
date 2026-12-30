@@ -1,7 +1,7 @@
 @echo off
-:: Version: v2026.12.29.2
+:: Version: v2026.12.29.4
 setlocal
-set "SCRIPT_VERSION=v2026.12.29.2"
+set "SCRIPT_VERSION=v2026.12.29.4"
 set "SCRIPT=%~dp0New-NativeWindowsUsb.ps1"
 
 title Native UEFI/GPT Windows USB Creator (%SCRIPT_VERSION%)
@@ -17,7 +17,11 @@ if not exist "%SCRIPT%" (
 net session >nul 2>&1
 if %errorlevel% neq 0 (
     echo Requesting Administrator privileges...
-    powershell -NoProfile -Command "Start-Process -FilePath '%~f0' -ArgumentList '%*' -Verb RunAs"
+    if "%~1"=="" (
+        powershell -NoProfile -Command "Start-Process -FilePath '%~f0' -Verb RunAs"
+    ) else (
+        powershell -NoProfile -Command "Start-Process -FilePath '%~f0' -ArgumentList '%*' -Verb RunAs"
+    )
     exit /b
 )
 
