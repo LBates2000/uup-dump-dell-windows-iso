@@ -1,16 +1,16 @@
 @echo off
 setlocal EnableDelayedExpansion
 REM File: Scripts\Invoke-ModelPartition.cmd
-REM Version: v2027.01.01.2
-REM Purpose: Logs WinPE execution to USB root (\winpe-partition.log), runs model-specific partition.cmd
-REM          ONLY if Disk 0 has no existing partitions, locates exact install media via build_media.id,
-REM          and blocks on X:\sources\setup.exe via start /wait so WinPE does not reboot prematurely.
+REM Version: v2027.01.01.3
+REM Purpose: Logs WinPE execution to USB root (\winpe-partition.log), checks Disk 0 partitions using
+REM          native cmd.exe parsing (no findstr.exe required in WinPE), runs model partition.cmd
+REM          ONLY if Disk 0 has no existing partitions, and launches X:\sources\setup.exe with start /wait.
 
 set "EXPECTED_MEDIA_ID=__BUILD_MEDIA_ID__"
 set "PART_SCRIPT=%SystemRoot%\Setup\Scripts\partition.cmd"
 set "LOG_FILE=%TEMP%\winpe-partition.log"
 
-echo === Invoke-ModelPartition v2027.01.01.2 === > "%LOG_FILE%"
+echo === Invoke-ModelPartition v2027.01.01.3 === > "%LOG_FILE%"
 echo EXPECTED_MEDIA_ID=%EXPECTED_MEDIA_ID% >> "%LOG_FILE%"
 
 REM Pass 1: Match exact build_media.id stamp injected into the ISO by build.yml
@@ -64,11 +64,18 @@ set "CHECK_DP=%TEMP%\dp_check_disk0.txt"
 
 diskpart /s "%CHECK_DP%" > "%TEMP%\dp_detail.txt" 2>&1
 type "%TEMP%\dp_detail.txt" >> "%LOG_FILE%"
-findstr /R /C:"^  *Partition [1-9]" "%TEMP%\dp_detail.txt" >nul 2>&1
-set "HAS_PARTS=%ERRORLEVEL%"
+
+set "HAS_PARTS=0"
+for /f "tokens=1-6" %%A in (%TEMP%\dp_detail.txt) do (
+    if /I "%%A"=="Volume" (
+        if /I "%%C"=="Partition" set "HAS_PARTS=1"
+        if /I "%%D"=="Partition" set "HAS_PARTS=1"
+        if /I "%%E"=="Partition" set "HAS_PARTS=1"
+    )
+)
 del /f /q "%CHECK_DP%" "%TEMP%\dp_detail.txt" >nul 2>&1
 
-if "%HAS_PARTS%"=="0" (
+if "!HAS_PARTS!"=="1" (
     echo [Info] Existing partitions detected on Disk 0. Skipping auto-partition so you can use Setup wizard.
     echo [Info] Existing partitions detected on Disk 0. Skipping auto-partition. >> "%LOG_FILE%"
 ) else (
