@@ -1,6 +1,6 @@
 # ==============================================================================
 # File: .github/workflows/build.yml
-# Version: 2027.01.01.3
+# Version: 2027.01.01.4
 # Updated: 2027-01-01
 # ==============================================================================
 name: Build Windows 11 ISO with Dell Drivers
@@ -91,7 +91,7 @@ on:
         type: boolean
 
 env:
-  WORKFLOW_VERSION: '2027.01.01.3'
+  WORKFLOW_VERSION: '2027.01.01.4'
   TARGET_MODEL: ${{ github.event.inputs.dell_model }}
   DRIVER_SCOPE: ${{ github.event.inputs.driver_scope }}
   WIN_BUILD_INPUT: ${{ github.event.inputs.windows_build }}
@@ -545,6 +545,11 @@ jobs:
                 $winpeScriptsDir = Join-Path $mountWim "Windows\Setup\Scripts"
                 New-Item -ItemType Directory -Path $winpeScriptsDir -Force | Out-Null
                 Copy-Item -LiteralPath $modelPartScript -Destination (Join-Path $winpeScriptsDir "partition.cmd") -Force
+                $modelLegacyBridge = Join-Path $env:GITHUB_WORKSPACE "Models\$env:TARGET_MODEL\legacy-uefi-install.cmd"
+                if (Test-Path -LiteralPath $modelLegacyBridge) {
+Write-Host "[Partition] Found $modelLegacyBridge — injecting model-specific Legacy-to-UEFI GPT bridge..." -ForegroundColor Cyan
+Copy-Item -LiteralPath $modelLegacyBridge -Destination (Join-Path $winpeScriptsDir "legacy-uefi-install.cmd") -Force
+}
                 $invokePartSrc = Join-Path $env:GITHUB_WORKSPACE "Scripts\Invoke-ModelPartition.cmd"
                 if (-not (Test-Path -LiteralPath $invokePartSrc)) {
                   throw "Missing required script: Scripts\Invoke-ModelPartition.cmd"

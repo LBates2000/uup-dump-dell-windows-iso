@@ -1,16 +1,19 @@
 @echo off
 setlocal EnableDelayedExpansion
 REM File: Scripts\Invoke-ModelPartition.cmd
-REM Version: v2027.01.01.3
+REM Version: v2027.01.01.4
 REM Purpose: Logs WinPE execution to USB root (\winpe-partition.log), checks Disk 0 partitions using
-REM          native cmd.exe parsing (no findstr.exe required in WinPE), runs model partition.cmd
-REM          ONLY if Disk 0 has no existing partitions, and launches X:\sources\setup.exe with start /wait.
+REM          native cmd.exe parsing, runs model partition.cmd ONLY if Disk 0 has no existing partitions,
+REM          invokes optional model legacy-uefi-install.cmd if booted via Legacy BIOS onto GPT,
+REM          and otherwise launches X:\sources\setup.exe with start /wait.
 
 set "EXPECTED_MEDIA_ID=__BUILD_MEDIA_ID__"
 set "PART_SCRIPT=%SystemRoot%\Setup\Scripts\partition.cmd"
+set "LEGACY_BRIDGE=%SystemRoot%\Setup\Scripts\legacy-uefi-install.cmd"
 set "LOG_FILE=%TEMP%\winpe-partition.log"
+set "DID_AUTO_PART=0"
 
-echo === Invoke-ModelPartition v2027.01.01.3 === > "%LOG_FILE%"
+echo === Invoke-ModelPartition v2027.01.01.4 === > "%LOG_FILE%"
 echo EXPECTED_MEDIA_ID=%EXPECTED_MEDIA_ID% >> "%LOG_FILE%"
 
 REM Pass 1: Match exact build_media.id stamp injected into the ISO by build.yml
@@ -82,6 +85,7 @@ if "!HAS_PARTS!"=="1" (
     echo [Info] Disk 0 is unpartitioned. Running default model partition layout...
     echo [Info] Disk 0 is unpartitioned. Running partition.cmd... >> "%LOG_FILE%"
     call "%PART_SCRIPT%" >> "%LOG_FILE%" 2>&1
+    if not errorlevel 1 set "DID_AUTO_PART=1"
 )
 
 :LAUNCH_SETUP
@@ -99,7 +103,14 @@ if defined MEDIA_ROOT (
     )
 )
 
-echo [Info] INSTALL_FROM=!INSTALL_FROM! UNATTEND_ARG=!UNATTEND_ARG! >> "%LOG_FILE%"
+echo [Info] INSTALL_FROM=!INSTALL_FROM! UNATTEND_ARG=!UNATTEND_ARG! DID_AUTO_PART=!DID_AUTO_PART! >> "%LOG_FILE%"
+
+if "!DID_AUTO_PART!"=="1" (
+    if exist "%LEGACY_BRIDGE%" (
+        call "%LEGACY_BRIDGE%" "!INSTALL_FROM!" "!MEDIA_ROOT!" "!LOG_FILE!"
+        if not errorlevel 1 goto :EOF
+    )
+)
 
 if defined INSTALL_FROM (
     echo [Info] Launching X:\sources\setup.exe /installfrom:"!INSTALL_FROM!" !UNATTEND_ARG! ...
