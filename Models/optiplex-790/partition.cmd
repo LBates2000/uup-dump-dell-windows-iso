@@ -1,8 +1,8 @@
 @echo off
 setlocal EnableDelayedExpansion
 REM File: Models\optiplex-790\partition.cmd
-REM Version: v2026.12.31.1
-REM Target: Dell OptiPlex 790 (UEFI / GPT Triple-Boot: Windows, Linux, macOS) — Pure WinPE Batch/DiskPart
+REM Version: v2027.01.01.1
+REM Target: Dell OptiPlex 790 (UEFI / GPT Triple-Boot: Windows, Linux, macOS) ? Pure WinPE Batch/DiskPart
 
 set "LIST_DP=%TEMP%\dp_list_disk0.txt"
 set "DP_SCRIPT=%TEMP%\diskpart_optiplex790.txt"
@@ -14,9 +14,13 @@ set "DP_SCRIPT=%TEMP%\diskpart_optiplex790.txt"
 
 set "RAW_NUM="
 set "RAW_UNIT="
-for /f "tokens=1,2,3,4,5" %%A in ('diskpart /s "%LIST_DP%" ^| findstr /R /C:"^  *Disk 0 "') do (
-    set "RAW_NUM=%%D"
-    set "RAW_UNIT=%%E"
+for /f "tokens=1,2,3,4,5" %%A in ('diskpart /s "%LIST_DP%"') do (
+    if /I "%%A"=="Disk" (
+        if "%%B"=="0" (
+            set "RAW_NUM=%%D"
+            set "RAW_UNIT=%%E"
+        )
+    )
 )
 del /f /q "%LIST_DP%" >nul 2>&1
 
