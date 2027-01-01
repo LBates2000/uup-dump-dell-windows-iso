@@ -1,19 +1,50 @@
 @echo off
+setlocal EnableDelayedExpansion
 REM File: Models\optiplex-790\partition.cmd
-REM Version: v2026.12.28.2
-REM Target: Dell OptiPlex 790 (UEFI / GPT Triple-Boot: Windows, Linux, macOS)
+REM Version: v2026.12.31.1
+REM Target: Dell OptiPlex 790 (UEFI / GPT Triple-Boot: Windows, Linux, macOS) — Pure WinPE Batch/DiskPart
 
+set "LIST_DP=%TEMP%\dp_list_disk0.txt"
 set "DP_SCRIPT=%TEMP%\diskpart_optiplex790.txt"
 
-echo [Info] Calculating 3 equal OS partition sizes on Disk 0...
-for /f %%i in ('powershell -NoProfile -Command "$disk = Get-Disk -Number 0; $totalMB = [math]::Floor($disk.Size / 1MB); $reservedMB = 1024 + 16 + 1024 + 128; $osMB = [math]::Floor(($totalMB - $reservedMB) / 3); Write-Output $osMB"') do set "OS_SIZE_MB=%%i"
+(
+    echo list disk
+    echo exit
+) > "%LIST_DP%"
 
-if not defined OS_SIZE_MB (
-    echo [Error] Failed to calculate Disk 0 size. Aborting auto-partition.
+set "RAW_NUM="
+set "RAW_UNIT="
+for /f "tokens=1,2,3,4,5" %%A in ('diskpart /s "%LIST_DP%" ^| findstr /R /C:"^  *Disk 0 "') do (
+    set "RAW_NUM=%%D"
+    set "RAW_UNIT=%%E"
+)
+del /f /q "%LIST_DP%" >nul 2>&1
+
+if not defined RAW_NUM (
+    echo [Error] Could not detect Disk 0 size from DiskPart. Skipping auto-partition.
     exit /b 1
 )
 
-echo [Info] Each OS partition will be %OS_SIZE_MB% MB.
+if /i "%RAW_UNIT%"=="GB" (
+    set /a "DISK_SIZE_MB=%RAW_NUM% * 1024"
+) else if /i "%RAW_UNIT%"=="TB" (
+    set /a "DISK_SIZE_MB=%RAW_NUM% * 1048576"
+) else if /i "%RAW_UNIT%"=="MB" (
+    set /a "DISK_SIZE_MB=%RAW_NUM%"
+) else (
+    echo [Error] Unrecognized Disk 0 size unit: %RAW_NUM% %RAW_UNIT%
+    exit /b 1
+)
+
+REM Reserve 1024 MB (EFI) + 16 MB (MSR) + 1024 MB (Recovery) + 128 MB alignment buffer = 2192 MB
+set /a "OS_SIZE_MB=(%DISK_SIZE_MB% - 2192) / 3"
+
+if %OS_SIZE_MB% LEQ 1024 (
+    echo [Error] Calculated OS partition size (%OS_SIZE_MB% MB) is too small. Aborting.
+    exit /b 1
+)
+
+echo [Info] Disk 0 total: ~%DISK_SIZE_MB% MB. Creating 3 equal OS partitions of %OS_SIZE_MB% MB each...
 
 (
     echo select disk 0
@@ -55,3 +86,4 @@ echo [Info] Each OS partition will be %OS_SIZE_MB% MB.
 echo [DiskPart] Applying OptiPlex 790 Triple-Boot GPT partition layout...
 diskpart /s "%DP_SCRIPT%"
 del /f /q "%DP_SCRIPT%" >nul 2>&1
+endlocal
