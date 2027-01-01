@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableDelayedExpansion
 REM File: Models\optiplex-790\partition.cmd
-REM Version: v2027.01.01.1
+REM Version: v2027.01.01.2
 REM Target: Dell OptiPlex 790 (UEFI / GPT Triple-Boot: Windows, Linux, macOS) ? Pure WinPE Batch/DiskPart
 
 set "LIST_DP=%TEMP%\dp_list_disk0.txt"
@@ -71,7 +71,6 @@ echo [Info] Disk 0 total: ~%DISK_SIZE_MB% MB. Creating 3 equal OS partitions of 
     echo REM 4. Windows Recovery Environment Partition (1024 MB)
     echo create partition primary size=1024
     echo format quick fs=ntfs label="Recovery"
-    echo assign letter="R"
     echo set id="de94bba4-06d1-4d40-a16a-bfd50179d6ac"
     echo gpt attributes=0x8000000000000001
 
