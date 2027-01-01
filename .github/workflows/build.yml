@@ -1,7 +1,7 @@
 # ==============================================================================
 # File: .github/workflows/build.yml
-# Version: 2026.12.31.1
-# Updated: 2026-12-31
+# Version: 2027.01.01.1
+# Updated: 2027-01-01
 # ==============================================================================
 name: Build Windows 11 ISO with Dell Drivers
 
@@ -91,7 +91,7 @@ on:
         type: boolean
 
 env:
-  WORKFLOW_VERSION: '2026.12.31.1'
+  WORKFLOW_VERSION: '2027.01.01.1'
   TARGET_MODEL: ${{ github.event.inputs.dell_model }}
   DRIVER_SCOPE: ${{ github.event.inputs.driver_scope }}
   WIN_BUILD_INPUT: ${{ github.event.inputs.windows_build }}
@@ -550,7 +550,7 @@ jobs:
                   throw "Missing required script: Scripts\Invoke-ModelPartition.cmd"
                 }
                 $mediaId = "$($env:TARGET_MODEL)_$($env:WIN_BUILD_LABEL)_$([DateTime]::UtcNow.ToString('yyyyMMddHHmmss'))"
-                Set-Content -LiteralPath (Join-Path $isoRoot "sources\build_media.id") -Value $mediaId -Encoding ASCII -NoNewline
+                Set-Content -LiteralPath (Join-Path $isoRoot "sources\build_media.id") -Value $mediaId -Encoding ASCII
                 $invokeContent = (Get-Content -LiteralPath $invokePartSrc -Raw -Encoding ASCII) -replace '__BUILD_MEDIA_ID__', $mediaId
                 Set-Content -LiteralPath (Join-Path $winpeScriptsDir "Invoke-ModelPartition.cmd") -Value $invokeContent -Encoding ASCII
                 $winpeshl = "[LaunchApps]`r`n%SYSTEMROOT%\Setup\Scripts\Invoke-ModelPartition.cmd"
