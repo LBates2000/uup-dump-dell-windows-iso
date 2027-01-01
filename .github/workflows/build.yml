@@ -1,6 +1,6 @@
 # ==============================================================================
 # File: .github/workflows/build.yml
-# Version: 2027.01.01.2
+# Version: 2027.01.01.3
 # Updated: 2027-01-01
 # ==============================================================================
 name: Build Windows 11 ISO with Dell Drivers
@@ -91,7 +91,7 @@ on:
         type: boolean
 
 env:
-  WORKFLOW_VERSION: '2027.01.01.2'
+  WORKFLOW_VERSION: '2027.01.01.3'
   TARGET_MODEL: ${{ github.event.inputs.dell_model }}
   DRIVER_SCOPE: ${{ github.event.inputs.driver_scope }}
   WIN_BUILD_INPUT: ${{ github.event.inputs.windows_build }}
@@ -603,8 +603,13 @@ jobs:
                 }
                 Write-Host "Injected Microsoft generic setup key for '$skuKey' into autounattend.xml." -ForegroundColor Cyan
               } elseif ($skuKey -eq "multi-edition") {
-                $xmlText = [regex]::Replace($xmlText, '\s*<ProductKey>[\s\S]*?</ProductKey>', '')
-                Write-Host "Removed <ProductKey> block for multi-edition interactive SKU selection." -ForegroundColor Cyan
+                $pkMultiXml = "<ProductKey>`r`n          <WillShowUI>Always</WillShowUI>`r`n        </ProductKey>"
+                if ($xmlText -match '<ProductKey>[\s\S]*?</ProductKey>') {
+                  $xmlText = [regex]::Replace($xmlText, '<ProductKey>[\s\S]*?</ProductKey>', $pkMultiXml)
+                } elseif ($xmlText -match '<AcceptEula>') {
+                  $xmlText = $xmlText -replace '<AcceptEula>', "$pkMultiXml`r`n        <AcceptEula>"
+                }
+                Write-Host "Set <ProductKey><WillShowUI>Always</WillShowUI></ProductKey> for multi-edition interactive SKU selection." -ForegroundColor Cyan
               }
               Set-Content -LiteralPath (Join-Path $isoRoot "autounattend.xml") -Value $xmlText -Encoding UTF8
               Write-Host "Injected customized autounattend.xml into ISO root (Win11Bypass=$env:BYPASS_WIN11_CHECKS, LocalAccountBypass=$env:BYPASS_OOBE_LOCAL_ACCOUNT, Model=$env:TARGET_MODEL)."
